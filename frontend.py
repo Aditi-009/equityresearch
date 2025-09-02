@@ -15,16 +15,16 @@ import warnings
 import re
 warnings.filterwarnings('ignore')
 
-# Import the unified backend
+# Import the updated backend
 try:
-    from backend import UnifiedSocialMediaAndNewsAnalysisBot, get_available_columns
+    from backend import NewsAndSocialMediaAnalysisBot, get_available_columns
 except ImportError:
     st.error("Please make sure 'backend.py' is in the same directory as this file.")
     st.stop()
 
 # Page configuration
 st.set_page_config(
-    page_title="Unified Social Media & News Analysis Bot",
+    page_title="News And Social Media Analysis Bot",
     page_icon="📊",
     layout="wide",
     initial_sidebar_state="expanded"
@@ -120,6 +120,15 @@ st.markdown("""
         border: 1px solid #dee2e6;
         margin-top: 1rem;
     }
+    .pdf-download-card {
+        background: linear-gradient(135deg, #ff6b6b, #ffa500);
+        color: white;
+        padding: 1.5rem;
+        border-radius: 0.8rem;
+        margin: 1rem 0;
+        text-align: center;
+        box-shadow: 0 4px 8px rgba(0,0,0,0.2);
+    }
 </style>
 """, unsafe_allow_html=True)
 
@@ -138,7 +147,7 @@ def initialize_session_state():
 
 def validate_email(email: str) -> bool:
     """Validate email format"""
-    pattern = r'^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}'
+    pattern = r'^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$'
     return re.match(pattern, email) is not None
 
 def validate_api_key(api_key: str) -> bool:
@@ -146,7 +155,7 @@ def validate_api_key(api_key: str) -> bool:
     return api_key.startswith('sk-') and len(api_key) > 20
 
 def send_results_via_email(email_address: str, results: dict, sender_email: str, sender_password: str) -> bool:
-    """Send analysis results via email"""
+    """Send analysis results via email with PDF attachment"""
     try:
         smtp_server = "smtp.gmail.com"
         smtp_port = 587
@@ -172,10 +181,18 @@ def send_results_via_email(email_address: str, results: dict, sender_email: str,
         
         msg.attach(MIMEText(html_body, 'html'))
         
-        # Attach files if they exist
+        # Attach PDF file (priority attachment)
+        if "pdf_report_file" in results and os.path.exists(results["pdf_report_file"]):
+            with open(results["pdf_report_file"], "rb") as f:
+                attachment = MIMEApplication(f.read(), _subtype="pdf")
+                attachment.add_header('Content-Disposition', 'attachment', 
+                                    filename=os.path.basename(results["pdf_report_file"]))
+                msg.attach(attachment)
+        
+        # Attach other files if they exist
         if "equity_report_file" in results and os.path.exists(results["equity_report_file"]):
             with open(results["equity_report_file"], "rb") as f:
-                attachment = MIMEApplication(f.read(), _subtype="pdf")
+                attachment = MIMEApplication(f.read(), _subtype="txt")
                 attachment.add_header('Content-Disposition', 'attachment', 
                                     filename=os.path.basename(results["equity_report_file"]))
                 msg.attach(attachment)
@@ -189,7 +206,7 @@ def send_results_via_email(email_address: str, results: dict, sender_email: str,
         
         if "overall_summary_file" in results and os.path.exists(results["overall_summary_file"]):
             with open(results["overall_summary_file"], "rb") as f:
-                attachment = MIMEApplication(f.read(), _subtype="pdf")
+                attachment = MIMEApplication(f.read(), _subtype="txt")
                 attachment.add_header('Content-Disposition', 'attachment', 
                                     filename=os.path.basename(results["overall_summary_file"]))
                 msg.attach(attachment)
@@ -220,6 +237,7 @@ def create_equity_email_body(results: dict) -> str:
             .header {{ background: linear-gradient(90deg, #1f77b4, #2e8b57); color: white; padding: 20px; border-radius: 10px; text-align: center; }}
             .section {{ margin: 20px 0; padding: 15px; border-left: 4px solid #1f77b4; background-color: #f8f9fa; }}
             .metric {{ background: #e9ecef; padding: 10px; border-radius: 5px; margin: 10px 0; }}
+            .pdf-highlight {{ background: linear-gradient(90deg, #ff6b6b, #ffa500); color: white; padding: 15px; border-radius: 10px; text-align: center; margin: 20px 0; }}
         </style>
     </head>
     <body>
@@ -227,6 +245,11 @@ def create_equity_email_body(results: dict) -> str:
             <h1>Equity Research Report</h1>
             <h2>{company_info.get('company_name', 'Company Analysis')} ({company_info.get('ticker', 'N/A')})</h2>
             <p>Generated on {datetime.now().strftime('%B %d, %Y at %I:%M %p')}</p>
+        </div>
+        
+        <div class="pdf-highlight">
+            <h3>📊 Professional PDF Report with Charts & Graphs Attached!</h3>
+            <p>Your comprehensive analysis includes visual charts, tables, and detailed insights.</p>
         </div>
         
         <div class="section">
@@ -240,11 +263,12 @@ def create_equity_email_body(results: dict) -> str:
             <h2>Analysis Details</h2>
             <p><strong>Data Source:</strong> {results.get('price_data_source', 'N/A')} price data</p>
             <p><strong>Sentiment Data:</strong> {'Available' if results.get('has_sentiment_data') else 'Not Available'}</p>
+            <p><strong>Report Format:</strong> PDF with Interactive Charts and Visual Analysis</p>
         </div>
         
         <div class="section" style="text-align: center; color: #666;">
-            <p>This report was generated automatically by the Unified Social Media And News Analysis Bot</p>
-            <p>Powered by AI | Delivered to your inbox</p>
+            <p>This report was generated automatically by the News And Social Media Analysis Bot</p>
+            <p>Powered by AI | Professional PDF Reports | Delivered to your inbox</p>
         </div>
     </body>
     </html>
@@ -263,6 +287,7 @@ def create_summary_email_body(results: dict) -> str:
             .header {{ background: linear-gradient(90deg, #1f77b4, #2e8b57); color: white; padding: 20px; border-radius: 10px; text-align: center; }}
             .section {{ margin: 20px 0; padding: 15px; border-left: 4px solid #1f77b4; background-color: #f8f9fa; }}
             .summary-box {{ background-color: #ffffff; padding: 20px; border-radius: 8px; border: 1px solid #ddd; margin: 15px 0; }}
+            .pdf-highlight {{ background: linear-gradient(90deg, #ff6b6b, #ffa500); color: white; padding: 15px; border-radius: 10px; text-align: center; margin: 20px 0; }}
         </style>
     </head>
     <body>
@@ -271,11 +296,17 @@ def create_summary_email_body(results: dict) -> str:
             <p>Generated on {datetime.now().strftime('%B %d, %Y at %I:%M %p')}</p>
         </div>
         
+        <div class="pdf-highlight">
+            <h3>📋 Professional PDF Report with Visual Analysis Attached!</h3>
+            <p>Your news summary includes charts, keyword analysis, and comprehensive insights.</p>
+        </div>
+        
         <div class="section">
             <h2>Summary Details</h2>
             {'<p><strong>Company:</strong> ' + company_info.get('company_name', '') + '</p>' if company_info.get('company_name') else ''}
             {'<p><strong>Ticker:</strong> ' + company_info.get('ticker', '') + '</p>' if company_info.get('ticker') else ''}
             <p><strong>Items Processed:</strong> {results.get('processed_items', 0)}</p>
+            <p><strong>Report Format:</strong> PDF with Charts and Visual Insights</p>
         </div>
         
         <div class="section">
@@ -286,8 +317,8 @@ def create_summary_email_body(results: dict) -> str:
         </div>
         
         <div class="section" style="text-align: center; color: #666;">
-            <p>This summary was generated automatically by the Unified Social Media And News Analysis Bot</p>
-            <p>Powered by AI | Delivered to your inbox</p>
+            <p>This summary was generated automatically by the News And Social Media Analysis Bot</p>
+            <p>Powered by AI | Professional PDF Reports | Delivered to your inbox</p>
         </div>
     </body>
     </html>
@@ -406,7 +437,6 @@ def display_file_preview(df, max_rows=5):
     
     st.markdown("**Data Preview:**")
     st.dataframe(df.head(max_rows), use_container_width=True)
-
 def display_analysis_type_selector():
     """Display analysis type selection interface"""
     st.markdown('<div class="sub-header">Analysis Type</div>', unsafe_allow_html=True)
@@ -414,61 +444,47 @@ def display_analysis_type_selector():
     col1, col2, col3 = st.columns(3)
     
     with col1:
+        auto_selected = st.session_state.analysis_type == "auto"
         if st.button("Auto-Detect", key="auto_btn", 
                     help="Automatically determine the best analysis type based on your data",
                     use_container_width=True):
             st.session_state.analysis_type = "auto"
         
-        if st.session_state.analysis_type == "auto":
+        if auto_selected:
             st.markdown("""
-            <div class="analysis-type-card selected">
+            <div class="analysis-type-card selected" style="color: black;">
                 <h4>Auto-Detect</h4>
                 <p>Automatically chooses between summarization and equity research based on your data structure.</p>
-                <ul>
-                    <li>Detects sentiment columns for equity analysis</li>
-                    <li>Identifies ticker/company information</li>
-                    <li>Optimizes processing approach</li>
-                </ul>
             </div>
             """, unsafe_allow_html=True)
     
     with col2:
+        summary_selected = st.session_state.analysis_type == "summarization"
         if st.button("News Summarization", key="summary_btn",
                     help="Generate individual and overall summaries of news articles",
                     use_container_width=True):
             st.session_state.analysis_type = "summarization"
         
-        if st.session_state.analysis_type == "summarization":
+        if summary_selected:
             st.markdown("""
-            <div class="analysis-type-card selected">
+            <div class="analysis-type-card selected" style="color: black;">
                 <h4>News Summarization</h4>
                 <p>Creates individual summaries and overall analysis of news articles with company insights.</p>
-                <ul>
-                    <li>Individual article summaries using AI</li>
-                    <li>Overall thematic analysis</li>
-                    <li>Source and trend identification</li>
-                    <li>PDF and CSV outputs</li>
-                </ul>
             </div>
             """, unsafe_allow_html=True)
     
     with col3:
+        equity_selected = st.session_state.analysis_type == "equity_research"
         if st.button("Equity Research", key="equity_btn",
                     help="Generate comprehensive equity research reports with sentiment analysis",
                     use_container_width=True):
             st.session_state.analysis_type = "equity_research"
         
-        if st.session_state.analysis_type == "equity_research":
+        if equity_selected:
             st.markdown("""
-            <div class="analysis-type-card selected">
+            <div class="analysis-type-card selected" style="color: black;">
                 <h4>Equity Research</h4>
                 <p>Professional equity research reports with sentiment analysis, price targets, and recommendations.</p>
-                <ul>
-                    <li>Sentiment analysis and scoring</li>
-                    <li>Price targets and recommendations</li>
-                    <li>Professional PDF reports</li>
-                    <li>Chart generation and visualizations</li>
-                </ul>
             </div>
             """, unsafe_allow_html=True)
 
@@ -483,9 +499,18 @@ def display_results(results: dict):
     st.markdown("""
     <div class="success-message">
         <strong>Processing Complete!</strong><br>
-        Your analysis has been generated successfully.
+        Your analysis has been generated successfully with PDF report and visual charts.
     </div>
     """, unsafe_allow_html=True)
+    
+    # Highlight PDF availability
+    if "pdf_report_file" in results and os.path.exists(results["pdf_report_file"]):
+        st.markdown("""
+        <div class="pdf-download-card">
+            <h3>📊 Professional PDF Report Ready!</h3>
+            <p>Your analysis includes interactive charts, tables, and comprehensive insights</p>
+        </div>
+        """, unsafe_allow_html=True)
     
     # Display results based on analysis type
     if analysis_type == 'equity_research':
@@ -515,7 +540,7 @@ def display_equity_research_results(results: dict):
     # Display summary metrics
     st.markdown('<div class="sub-header">Analysis Summary</div>', unsafe_allow_html=True)
     
-    col1, col2, col3, col4, col5 = st.columns(5)
+    col1, col2, col3, col4 = st.columns(4)
     
     company_info = results.get('company_info', {})
     sentiment_metrics = results.get('sentiment_metrics', {})
@@ -524,16 +549,13 @@ def display_equity_research_results(results: dict):
         st.metric("Items Processed", results.get("processed_items", 0))
     
     with col2:
-        st.metric("Company", company_info.get('company_name', 'Not Found')[:15] + "..." if len(company_info.get('company_name', '')) > 15 else company_info.get('company_name', 'Not Found'))
+        st.metric("Company Ticker", company_info.get('ticker', 'N/A'))
     
     with col3:
-        st.metric("Ticker", company_info.get('ticker', 'N/A'))
-    
-    with col4:
         st.metric("Avg Sentiment", f"{sentiment_metrics.get('average_sentiment', 0):+.3f}")
     
-    with col5:
-        st.metric("Price Data", results.get('price_data_source', 'Mock'))
+    with col4:
+        st.metric("Price Data", results.get('price_data_source', 'N/A'))
     
     # Company Information
     if company_info:
@@ -548,27 +570,6 @@ def display_equity_research_results(results: dict):
             date_range = results.get('date_range', {})
             st.write(f"**Date Range:** {date_range.get('start_date', 'N/A')} to {date_range.get('end_date', 'N/A')}")
             st.write(f"**Sentiment Available:** {'Yes' if results.get('has_sentiment_data') else 'No'}")
-    
-    # Sentiment Breakdown
-    if sentiment_metrics:
-        st.markdown('<div class="sub-header">Sentiment Breakdown</div>', unsafe_allow_html=True)
-        
-        col1, col2, col3 = st.columns(3)
-        
-        with col1:
-            st.metric("News Sentiment", 
-                     f"{sentiment_metrics.get('news_vs_social', {}).get('news', {}).get('avg_sentiment', 0):+.3f}",
-                     help=f"{sentiment_metrics.get('news_vs_social', {}).get('news', {}).get('count', 0)} articles")
-        
-        with col2:
-            st.metric("Social Sentiment", 
-                     f"{sentiment_metrics.get('news_vs_social', {}).get('social', {}).get('avg_sentiment', 0):+.3f}",
-                     help=f"{sentiment_metrics.get('news_vs_social', {}).get('social', {}).get('count', 0)} posts")
-        
-        with col3:
-            distribution = sentiment_metrics.get('sentiment_distribution', {})
-            positive_pct = (distribution.get('positive', 0) / sentiment_metrics.get('total_mentions', 1)) * 100
-            st.metric("Positive %", f"{positive_pct:.1f}%")
     
     # Visualization Charts
     st.markdown('<div class="sub-header">Sentiment Analysis Charts</div>', unsafe_allow_html=True)
@@ -587,36 +588,48 @@ def display_equity_research_results(results: dict):
         with tab3:
             st.plotly_chart(fig3, use_container_width=True)
     
-    # Keywords and Themes
-    keywords = results.get('keywords', [])
-    if keywords:
-        st.markdown('<div class="sub-header">Key Themes</div>', unsafe_allow_html=True)
-        
-        # Display top keywords in a nice format
-        keyword_cols = st.columns(min(len(keywords), 5))
-        for i, (keyword, count) in enumerate(keywords[:5]):
-            with keyword_cols[i]:
-                st.metric(keyword.title(), count)
-        
-        # Show remaining keywords if any
-        if len(keywords) > 5:
-            with st.expander("View All Keywords"):
-                remaining_keywords = keywords[5:]
-                for keyword, count in remaining_keywords:
-                    st.write(f"**{keyword.title()}:** {count}")
+    # PDF Download Section
+    st.markdown('<div class="sub-header">Download Professional Report</div>', unsafe_allow_html=True)
     
-    # Download section
-    st.markdown('<div class="sub-header">Download Report</div>', unsafe_allow_html=True)
+    col1, col2, col3 = st.columns(3)
     
-    if 'equity_report_file' in results and os.path.exists(results['equity_report_file']):
-        with open(results['equity_report_file'], "rb") as file:
+    with col1:
+        if "pdf_report_file" in results and os.path.exists(results["pdf_report_file"]):
+            with open(results["pdf_report_file"], "rb") as file:
+                filename = os.path.basename(results["pdf_report_file"])
+                st.download_button(
+                    label="📊 Download PDF Report",
+                    data=file.read(),
+                    file_name=filename,
+                    mime="application/pdf",
+                    help="Professional PDF with charts, analysis, and insights",
+                    use_container_width=True,
+                    type="primary"
+                )
+    
+    with col2:
+        if 'equity_report' in results:
+            report_content = results['equity_report']
             st.download_button(
-                label="Download Complete Equity Research Report (PDF)",
-                data=file.read(),
-                file_name=os.path.basename(results['equity_report_file']),
-                mime="application/pdf",
+                label="📄 Download Text Report",
+                data=report_content,
+                file_name=f"equity_research_report_{datetime.now().strftime('%Y%m%d_%H%M%S')}.txt",
+                mime="text/plain",
                 use_container_width=True
             )
+    
+    with col3:
+        if "pdf_report_file" in results and os.path.exists(results["pdf_report_file"]):
+            file_size = os.path.getsize(results["pdf_report_file"]) / 1024
+            st.metric("PDF Size", f"{file_size:.1f} KB")
+    
+    # Full Report Display
+    st.markdown('<div class="sub-header">Complete Equity Research Report</div>', unsafe_allow_html=True)
+    
+    if 'equity_report' in results:
+        st.markdown('<div class="report-container">', unsafe_allow_html=True)
+        st.text(results['equity_report'])
+        st.markdown('</div>', unsafe_allow_html=True)
 
 def display_summarization_results(results: dict):
     """Display news summarization specific results"""
@@ -652,9 +665,9 @@ def display_summarization_results(results: dict):
         st.metric("Source Column", source_col if source_col else "Not found")
     
     with col4:
-        if "output_file" in results and os.path.exists(results["output_file"]):
-            file_size = os.path.getsize(results["output_file"]) / 1024
-            st.metric("Output File Size", f"{file_size:.1f} KB")
+        if "pdf_report_file" in results and os.path.exists(results["pdf_report_file"]):
+            file_size = os.path.getsize(results["pdf_report_file"]) / 1024
+            st.metric("PDF Report Size", f"{file_size:.1f} KB")
     
     st.divider()
     
@@ -724,14 +737,28 @@ def display_summarization_results(results: dict):
     # Download section
     st.markdown('<div class="sub-header">Download Results</div>', unsafe_allow_html=True)
     
-    col1, col2 = st.columns(2)
+    col1, col2, col3 = st.columns(3)
     
     with col1:
+        if "pdf_report_file" in results and os.path.exists(results["pdf_report_file"]):
+            with open(results["pdf_report_file"], "rb") as file:
+                filename = os.path.basename(results["pdf_report_file"])
+                st.download_button(
+                    label="📊 Download PDF Report",
+                    data=file.read(),
+                    file_name=filename,
+                    mime="application/pdf",
+                    help="Professional PDF with charts and visual analysis",
+                    use_container_width=True,
+                    type="primary"
+                )
+    
+    with col2:
         if "output_file" in results and os.path.exists(results["output_file"]):
             with open(results["output_file"], "rb") as file:
                 filename = os.path.basename(results["output_file"])
                 st.download_button(
-                    label="Download Detailed CSV",
+                    label="📄 Download Detailed CSV",
                     data=file.read(),
                     file_name=filename,
                     mime="text/csv",
@@ -739,15 +766,15 @@ def display_summarization_results(results: dict):
                     use_container_width=True
                 )
     
-    with col2:
+    with col3:
         if "overall_summary_file" in results and os.path.exists(results["overall_summary_file"]):
             with open(results["overall_summary_file"], "rb") as file:
                 filename = os.path.basename(results["overall_summary_file"])
                 st.download_button(
-                    label="Download Complete Report (PDF)",
+                    label="📋 Download Text Summary",
                     data=file.read(),
                     file_name=filename,
-                    mime="application/pdf",
+                    mime="text/plain",
                     help="Complete report with metadata, sources, and summary",
                     use_container_width=True
                 )
@@ -788,321 +815,323 @@ def display_email_section(results: dict):
     """Display email delivery section"""
     st.markdown('<div class="sub-header">Email Delivery</div>', unsafe_allow_html=True)
     
-    with st.expander("Email Configuration (Required for sending)", expanded=not st.session_state.email_sent):
-        st.markdown("""
-        **To send emails, you need to configure SMTP settings:**
+    with st.expander("📧 Send Results via Email", expanded=False):
+        st.info("💡 **Tip:** Get your results delivered directly to your inbox with all attachments!")
         
-        **For Gmail users:**
-        1. Enable 2-Factor Authentication on your Google account
-        2. Generate an App Password: [Google App Passwords](https://myaccount.google.com/apppasswords)
-        3. Use your Gmail address and the generated App Password below
+        col1, col2 = st.columns(2)
         
-        **For other email providers:**
-        - Use your email provider's SMTP settings
-        """)
-        
-        email_col1, email_col2 = st.columns(2)
-        
-        with email_col1:
+        with col1:
+            recipient_email = st.text_input(
+                "Recipient Email Address",
+                placeholder="your.email@example.com",
+                help="Enter the email address where you want to receive the results"
+            )
+            
             sender_email = st.text_input(
-                "Email Address (sender):",
-                placeholder="your-email@gmail.com",
-                help="The email address that will send the results"
+                "Gmail Sender Address",
+                placeholder="sender@gmail.com",
+                help="Gmail account to send from (must have app password enabled)"
             )
         
-        with email_col2:
+        with col2:
             sender_password = st.text_input(
-                "Email App Password:",
+                "Gmail App Password",
                 type="password",
-                placeholder="App Password (not your regular password)",
-                help="For Gmail: Use App Password, not your regular password"
+                placeholder="App Password (not regular password)",
+                help="Generate an App Password in Gmail settings for secure access"
             )
-    
-    if not st.session_state.email_sent:
-        if sender_email and sender_password:
-            email_col1, email_col2 = st.columns([2, 1])
             
-            with email_col1:
-                user_email = st.text_input(
-                    "Recipient Email Address:",
-                    placeholder="recipient@example.com",
-                    help="Where to send the analysis results"
-                )
-            
-            with email_col2:
-                st.write("")  # Spacer
-                st.write("")  # Spacer
-                if st.button("Send Results", type="primary", disabled=not user_email or not validate_email(user_email)):
-                    if validate_email(user_email):
-                        with st.spinner("Sending email..."):
-                            if send_results_via_email(user_email, results, sender_email, sender_password):
-                                st.success(f"Results sent successfully to {user_email}!")
-                                st.session_state.email_sent = True
-                                st.rerun()
-                            else:
-                                st.error("Failed to send email. Please check your credentials and try again.")
+            st.markdown("""
+            **Email Setup Help:**
+            1. Enable 2-factor authentication on Gmail
+            2. Generate an App Password (not your regular password)
+            3. Use that App Password here
+            """)
+        
+        # Email validation and send button
+        email_valid = validate_email(recipient_email) if recipient_email else False
+        sender_valid = validate_email(sender_email) if sender_email else False
+        password_valid = len(sender_password) > 0 if sender_password else False
+        
+        if st.button(
+            "📨 Send Results via Email",
+            disabled=not (email_valid and sender_valid and password_valid),
+            use_container_width=True,
+            type="primary"
+        ):
+            if not st.session_state.email_sent:
+                with st.spinner("Sending email with attachments..."):
+                    success = send_results_via_email(
+                        recipient_email, 
+                        results, 
+                        sender_email, 
+                        sender_password
+                    )
+                    
+                    if success:
+                        st.session_state.email_sent = True
+                        st.success(f"✅ Results sent successfully to {recipient_email}!")
+                        st.balloons()
                     else:
-                        st.error("Please enter a valid recipient email address")
-        else:
-            st.info("Please configure your email settings above to send results via email.")
-    else:
-        st.success("Results have been sent via email!")
-        if st.button("Send to Different Email", type="secondary"):
-            st.session_state.email_sent = False
-            st.rerun()
+                        st.error("❌ Failed to send email. Please check your credentials and try again.")
+            else:
+                st.info("Email already sent! Check your inbox.")
+        
+        # Validation messages
+        if recipient_email and not email_valid:
+            st.error("Please enter a valid recipient email address")
+        if sender_email and not sender_valid:
+            st.error("Please enter a valid Gmail sender address")
+        if not password_valid and sender_password == "":
+            st.warning("Gmail App Password is required")
 
 def main():
-    """Main Streamlit application"""
+    """Main application function"""
+    # Initialize session state
     initialize_session_state()
     
-    # Main header
-    st.markdown('<div class="main-header">Unified Social Media And News Analysis Bot</div>', unsafe_allow_html=True)
-    st.markdown("**AI-powered analysis tool that processes news data for summarization or equity research with automatic detection of optimal analysis type.**")
+    # App header
+    st.markdown('<div class="main-header">📊 News And Social Media Analysis Bot</div>', unsafe_allow_html=True)
     
-    st.divider()
+    # Check if processing is complete
+    if st.session_state.processing_complete and st.session_state.report_data:
+        display_results(st.session_state.report_data)
+        return
     
-    # Sidebar for configuration
+    # Sidebar configuration
     with st.sidebar:
         st.header("Configuration")
         
-        # OpenAI API Key input
+        # API Key input
         api_key = st.text_input(
             "OpenAI API Key",
             type="password",
             placeholder="sk-...",
-            help="Enter your OpenAI API key. Get one from https://platform.openai.com/api-keys"
+            help="Enter your OpenAI API key to enable AI-powered analysis",
+            key="openai_api_key"
         )
         
-        if api_key and not validate_api_key(api_key):
-            st.error("Invalid API key format. Should start with 'sk-'")
+        api_key_valid = validate_api_key(api_key) if api_key else False
+        
+        if api_key and not api_key_valid:
+            st.error("Please enter a valid OpenAI API key (starts with 'sk-')")
+        elif api_key_valid:
+            st.success("✅ Valid API key")
         
         st.divider()
         
         # File upload section
-        st.header("Upload File")
+        st.subheader("📁 File Upload")
         uploaded_file = st.file_uploader(
-            "Choose a file",
+            "Upload your data file",
             type=['csv', 'xlsx', 'json'],
-            help="Supported formats: CSV, Excel (.xlsx), JSON"
+            help="Supported formats: CSV, Excel, JSON",
+            key="data_file"
         )
         
-        if uploaded_file:
-            st.success(f"File uploaded: {uploaded_file.name}")
+        if uploaded_file and not st.session_state.uploaded_file_processed:
+            st.success(f"✅ File uploaded: {uploaded_file.name}")
         
-        st.divider()
-        
-        # About section
-        with st.expander("About"):
-            st.write("""
-            **Unified Features:**
-            - Auto-detects optimal analysis type
-            - News Summarization: Individual and overall summaries from news articles and social media posts
-            - Equity Research: Professional reports with sentiment analysis from multiple sources
-            - Company and ticker identification
-            - Source analysis including social media platforms (Reddit, X/Twitter)
-            - Date range analysis
-            - Email delivery of results
-            - Multiple output formats (PDF, CSV)
+        # Advanced settings
+        with st.expander("🔧 Advanced Settings"):
+            output_dir = st.text_input("Output Directory", value="output", help="Directory to save generated files")
             
-            **Supported Sources:**
-            - Traditional news outlets (Reuters, Bloomberg, CNN, etc.)
-            - Social media platforms (Reddit, X/Twitter, Facebook)
-            - Financial news sites (Yahoo Finance, Seeking Alpha, etc.)
-            - Tech news sites (TechCrunch, The Verge, etc.)
-            
-            **Analysis Types:**
-            1. **Auto-Detect**: Automatically chooses based on data
-            2. **News Summarization**: Focus on content summarization
-            3. **Equity Research**: Professional financial analysis
-            """)
-
-        # Update file format guide
-        with st.expander("File Format Guide"):
-            st.write("""
-            **Required:**
-            - At least one column with text content (article, headline, text, content, post, etc.)
-            
-            **Optional but recommended:**
-            - Source/Publisher column (source, publisher, outlet, url, platform)
-            - Date/Timestamp column (date, timestamp, published, posted_at)
-            - Company/Ticker columns (company, ticker, symbol)
-            - Sentiment scores (sentiment_score, sentiment, polarity)
-            
-            **Supported Sources:**
-            - News articles from major outlets
-            - Reddit posts and comments
-            - X/Twitter posts (formerly Twitter)
-            - Facebook posts and comments
-            - Blog posts and press releases
-            
-            **Common column names:**
-            - Text: text, content, article, news, headline, headline_or_text, post, comment
-            - Source: source, publisher, outlet, url, source_url, platform
-            - Date: date, timestamp, published, pub_date, created_at, posted_at
-            - Company: company, ticker, symbol
-            - Sentiment: sentiment_score, sentiment, polarity, compound
-            """)
-
+            st.info("💡 **Tip:** All analysis types generate professional PDF reports with charts and visual insights!")
     
     # Main content area
-    if not api_key or not validate_api_key(api_key):
-        st.info("Please enter your OpenAI API key in the sidebar to get started.")
-        
-        with st.expander("How to get an OpenAI API Key"):
-            st.write("""
-            1. Go to [OpenAI Platform](https://platform.openai.com/api-keys)
-            2. Sign up or log in to your account
-            3. Navigate to API Keys section
-            4. Click "Create new secret key"
-            5. Copy the key and paste it in the sidebar
-            
-            **Note:** You'll need credits in your OpenAI account to use the API.
-            """)
-        return
-    
     if not uploaded_file:
-        st.info("Please upload a file to begin processing.")
+        # Landing page
+        st.markdown("""
+        ## Welcome to AI-Powered News Analysis
         
-        # Show example of expected file formats
-        with st.expander("Expected File Format Examples"):
-            st.write("Your file should contain text data and optionally source/date/sentiment information:")
-            
-            # News summarization example
-            st.write("**Example 1: News Summarization Data**")
-            example_data_1 = {
-                'date': ['2024-01-15', '2024-01-15', '2024-01-16'],
-                'source': ['Reuters', 'Bloomberg', 'Financial Times'],
-                'headline': ['Company reports strong Q4', 'Growth in services division', 'Sales surge beats expectations'],
-                'text': [
-                    'Company announced strong fourth quarter results with revenue up 15%...',
-                    'The company reported impressive growth in its services division during Q4...',
-                    'Sales surged 20% year-over-year, beating analyst expectations...'
-                ],
-                'company': ['Apple Inc', 'Apple Inc', 'Apple Inc'],
-                'ticker': ['AAPL', 'AAPL', 'AAPL']
-            }
-            st.dataframe(pd.DataFrame(example_data_1))
-            
-            st.write("**Example 2: Equity Research Data (with sentiment)**")
-            example_data_2 = {
-                'date': ['2024-01-15', '2024-01-15', '2024-01-16'],
-                'source': ['Reddit', 'Yahoo Finance', 'Seeking Alpha'],
-                'headline_or_text': ['Great earnings beat!', 'Strong quarter results', 'Concerns about guidance'],
-                'sentiment_score': [0.8, 0.6, -0.2],
-                'ticker': ['AAPL', 'AAPL', 'AAPL']
-            }
-            st.dataframe(pd.DataFrame(example_data_2))
-            st.caption("The bot will automatically detect the optimal analysis type based on your data structure.")
+        This tool provides two types of comprehensive analysis:
+        
+        ### 📝 **News Summarization**
+        - Generate individual summaries for each news item
+        - Create comprehensive overall analysis
+        - Extract key themes and insights
+        - Professional PDF reports with visualizations
+        
+        ### 📈 **Equity Research Reports**
+        - Sentiment analysis and scoring
+        - Price targets and recommendations
+        - Risk and catalyst analysis
+        - Professional PDF reports with charts and graphs
+        
+        ### 🚀 **Getting Started**
+        1. Enter your OpenAI API key in the sidebar
+        2. Upload your data file (CSV, Excel, or JSON)
+        3. Choose your analysis type (or use Auto-Detect)
+        4. Get professional reports delivered to your inbox!
+        
+        ---
+        
+        ### 📊 **What You'll Get:**
+        - **PDF Report**: Professional document with charts, tables, and insights
+        - **Text Reports**: Detailed analysis in readable format
+        - **Data Files**: Enhanced datasets with analysis results
+        - **Email Delivery**: All results sent directly to your inbox
+        """)
+        
+        # Feature highlights
+        col1, col2, col3 = st.columns(3)
+        
+        with col1:
+            st.markdown("""
+            <div class="metric-card"style="color: black;">
+                <h4>🤖 AI-Powered</h4>
+                <p>Uses advanced GPT-4 for intelligent summarization and analysis</p>
+            </div>
+            """, unsafe_allow_html=True)
+        
+        with col2:
+            st.markdown("""
+            <div class="metric-card"style="color: black;">
+                <h4>📈 Professional Reports</h4>
+                <p>Generate equity research reports with price targets and recommendations</p>
+            </div>
+            """, unsafe_allow_html=True)
+        
+        with col3:
+            st.markdown("""
+            <div class="metric-card"style="color: black;">
+                <h4>📧 Email Integration</h4>
+                <p>Get results delivered directly to your inbox with all attachments</p>
+            </div>
+            """, unsafe_allow_html=True)
         
         return
     
-    # Process the uploaded file
-    if uploaded_file and not st.session_state.processing_complete:
-        try:
-            # Save uploaded file
-            with tempfile.NamedTemporaryFile(delete=False, suffix=f'.{uploaded_file.name.split(".")[-1]}') as tmp_file:
-                tmp_file.write(uploaded_file.getvalue())
-                tmp_file_path = tmp_file.name
-            
-            # Load and preview file
-            file_extension = uploaded_file.name.split('.')[-1].lower()
-            
-            if file_extension == 'csv':
-                df = pd.read_csv(tmp_file_path)
-            elif file_extension == 'xlsx':
-                df = pd.read_excel(tmp_file_path)
-            elif file_extension == 'json':
-                df = pd.read_json(tmp_file_path)
-            
-            # Display file preview
-            with st.expander("File Preview & Information", expanded=True):
-                display_file_preview(df)
-            
-            # Display analysis type selector
-            display_analysis_type_selector()
-            
-            # Show detected metadata
-            with st.expander("Detected Metadata", expanded=False):
-                # Create temporary bot instance to detect columns
-                bot = UnifiedSocialMediaAndNewsAnalysisBot(api_key)
-                text_col = bot.identify_text_column(df)
-                source_col = bot.identify_source_column(df)
-                date_col = bot.identify_date_column(df)
-                sentiment_col = bot.identify_sentiment_column(df)
-                company_info = bot.extract_company_info(df, text_col) if text_col else {'company_name': '', 'ticker': ''}
-                
-                col1, col2, col3, col4 = st.columns(4)
-                with col1:
-                    st.write(f"**Text Column:** {text_col or 'Not found'}")
-                with col2:
-                    st.write(f"**Source Column:** {source_col or 'Not found'}")
-                with col3:
-                    st.write(f"**Date Column:** {date_col or 'Not found'}")
-                with col4:
-                    st.write(f"**Sentiment Column:** {sentiment_col or 'Not found'}")
-                
-                if company_info['company_name'] or company_info['ticker']:
-                    col1, col2 = st.columns(2)
-                    with col1:
-                        st.write(f"**Company:** {company_info['company_name'] or 'Not found'}")
-                    with col2:
-                        st.write(f"**Ticker:** {company_info['ticker'] or 'Not found'}")
-                
-                # Predict analysis type
-                if st.session_state.analysis_type == "auto":
-                    if sentiment_col and text_col:
-                        predicted_type = "Equity Research (sentiment data detected)"
-                    elif text_col:
-                        predicted_type = "News Summarization (no sentiment data)"
-                    else:
-                        predicted_type = "Unable to determine"
-                    
-                    st.info(f"**Predicted Analysis Type:** {predicted_type}")
-            
-            # Processing section
-            st.markdown('<div class="sub-header">Processing Options</div>', unsafe_allow_html=True)
-            
-            col1, col2 = st.columns([3, 1])
-            
-            with col1:
-                st.markdown("**Ready to process your data**")
-                st.markdown(f"File: `{uploaded_file.name}` ({len(df)} rows, {len(df.columns)} columns)")
-                st.markdown(f"Analysis Type: **{st.session_state.analysis_type.replace('_', ' ').title()}**")
-            
-            with col2:
-                process_button = st.button(
-                    "Start Processing",
-                    type="primary",
-                    use_container_width=True
-                )
-            
-            # Process the file when button is clicked
-            if process_button:
-                if not st.session_state.uploaded_file_processed:
-                    with st.spinner("Analyzing data and generating results..."):
-                        try:
-                            # Initialize the bot and process the file
-                            bot = UnifiedSocialMediaAndNewsAnalysisBot(api_key)
-                            result = bot.process_file(tmp_file_path, st.session_state.analysis_type)
-                            
-                            # Store results in session state
-                            st.session_state.report_data = result
-                            st.session_state.processing_complete = True
-                            st.session_state.uploaded_file_processed = True
-                            
-                            # Clean up temporary file
-                            os.unlink(tmp_file_path)
-                            
-                        except Exception as e:
-                            st.error(f"Error processing file: {str(e)}")
-                            return
-            
-        except Exception as e:
-            st.error(f"Error loading file: {str(e)}")
+    # File uploaded - show processing interface
+    if not api_key_valid:
+        st.error("⚠️ Please enter a valid OpenAI API key in the sidebar to continue")
+        return
     
-    # Display results if processing is complete
-    if st.session_state.processing_complete and st.session_state.report_data:
-        display_results(st.session_state.report_data)
+    # Load and preview file
+    try:
+        # Save uploaded file temporarily
+        with tempfile.NamedTemporaryFile(delete=False, suffix=f".{uploaded_file.name.split('.')[-1]}") as tmp_file:
+            tmp_file.write(uploaded_file.getvalue())
+            temp_file_path = tmp_file.name
+        
+        # Load file for preview
+        file_extension = uploaded_file.name.split('.')[-1].lower()
+        if file_extension == 'csv':
+            df_preview = pd.read_csv(temp_file_path)
+        elif file_extension in ['xlsx', 'xls']:
+            df_preview = pd.read_excel(temp_file_path)
+        elif file_extension == 'json':
+            df_preview = pd.read_json(temp_file_path)
+        
+        # Display file preview
+        display_file_preview(df_preview)
+        
+        # Display analysis type selector
+        display_analysis_type_selector()
+        
+        # Processing section
+        st.markdown('<div class="sub-header">Start Analysis</div>', unsafe_allow_html=True)
+        
+        col1, col2 = st.columns([2, 1])
+        
+        with col1:
+            st.info(f"""
+            **Ready to analyze:**
+            - 📄 File: {uploaded_file.name} ({len(df_preview)} rows, {len(df_preview.columns)} columns)
+            - 🤖 Analysis Type: {st.session_state.analysis_type.replace('_', ' ').title()}
+            - 🎯 AI Model: GPT-4 with professional analysis
+            """)
+        
+        with col2:
+            if st.button(
+                "🚀 Start Analysis",
+                type="primary",
+                use_container_width=True,
+                help="Begin AI-powered analysis of your data"
+            ):
+                # Validate inputs
+                if not api_key_valid:
+                    st.error("Please provide a valid OpenAI API key")
+                    return
+                
+                # Start processing
+                try:
+                    with st.spinner("🤖 AI Analysis in Progress... This may take a few minutes"):
+                        # Initialize bot
+                        bot = NewsAndSocialMediaAnalysisBot(api_key)
+                        
+                        # Process file
+                        progress_bar = st.progress(0)
+                        status_text = st.empty()
+                        
+                        status_text.text("🔍 Analyzing file structure...")
+                        progress_bar.progress(10)
+                        
+                        status_text.text("📊 Processing data with AI...")
+                        progress_bar.progress(30)
+                        
+                        results = bot.process_file(
+                            temp_file_path,
+                            st.session_state.analysis_type,
+                            output_dir
+                        )
+                        
+                        status_text.text("📈 Generating charts and reports...")
+                        progress_bar.progress(80)
+                        
+                        status_text.text("✅ Analysis complete!")
+                        progress_bar.progress(100)
+                        
+                        # Store results and mark as complete
+                        st.session_state.report_data = results
+                        st.session_state.processing_complete = True
+                        st.session_state.uploaded_file_processed = True
+                        
+                        # Clean up temporary file
+                        try:
+                            os.unlink(temp_file_path)
+                        except:
+                            pass
+                        
+                        # Refresh to show results
+                        st.rerun()
+                        
+                except Exception as e:
+                    st.error(f"Analysis failed: {str(e)}")
+                    # Clean up temporary file
+                    try:
+                        os.unlink(temp_file_path)
+                    except:
+                        pass
+        
+        # Sample data format help
+        with st.expander("📋 Expected Data Format", expanded=False):
+            st.markdown("""
+            ### For News Summarization:
+            - **Required**: Text column (content, news, article, description, etc.)
+            - **Optional**: Source column, Date column
+            
+            ### For Equity Research:
+            - **Required**: Text column, Sentiment score column
+            - **Recommended**: Company/Ticker column, Date column, Source column
+            
+            ### Column Auto-Detection:
+            The system automatically identifies columns based on common naming patterns:
+            - **Text**: text, content, news, article, description, summary, body, message, title, headline
+            - **Source**: source, publisher, publication, outlet, provider, url, link
+            - **Date**: date, time, timestamp, published, created, pub_date, datetime
+            - **Sentiment**: sentiment_score, sentiment, score, polarity, compound
+            - **Company**: company, firm, corp, ticker, symbol
+            """)
+    
+    except Exception as e:
+        st.error(f"Error loading file: {str(e)}")
+        # Clean up temporary file if it exists
+        try:
+            if 'temp_file_path' in locals():
+                os.unlink(temp_file_path)
+        except:
+            pass
 
 if __name__ == "__main__":
     main()

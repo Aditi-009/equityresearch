@@ -15,12 +15,13 @@ import warnings
 warnings.filterwarnings('ignore')
 
 # PDF generation imports
+from reportlab.lib import colors
 from reportlab.lib.pagesizes import letter, A4
-from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer, Table, TableStyle, Image, PageBreak
+from reportlab.platypus import SimpleDocTemplate, Table, TableStyle, Paragraph, Spacer, Image, PageBreak
 from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
 from reportlab.lib.units import inch
-from reportlab.lib.colors import black, blue, red, green
-from reportlab.lib import colors
+import matplotlib.pyplot as plt
+import seaborn as sns
 from io import BytesIO
 import base64
 
@@ -36,20 +37,19 @@ except ImportError:
     YFINANCE_AVAILABLE = False
     logger.warning("yfinance not available. Will use mock price data.")
 
-# Try to import plotly for chart generation
-try:
-    import plotly.graph_objects as go
-    import plotly.express as px
-    from plotly.subplots import make_subplots
-    import kaleido  # For image export
-    PLOTLY_AVAILABLE = True
-except ImportError:
-    PLOTLY_AVAILABLE = False
-    logger.warning("Plotly not available. Charts will not be generated.")
+def get_available_columns(df: pd.DataFrame) -> Dict[str, List[str]]:
+    """Get available columns categorized by type"""
+    return {
+        'text_candidates': [col for col in df.columns if df[col].dtype == 'object'],
+        'date_candidates': [col for col in df.columns if 'date' in col.lower() or 'time' in col.lower()],
+        'numeric_candidates': [col for col in df.columns if df[col].dtype in ['int64', 'float64']],
+        'all_columns': list(df.columns)
+    }
 
-class UnifiedSocialMediaAndNewsAnalysisBot:
+class NewsAndSocialMediaAnalysisBot:
     def __init__(self, api_key: str):
-        """Initialize the unified social media and analysis bot with OpenAI API key"""
+        """Initialize the news and social media analysis bot with OpenAI API key"""
+        openai.api_key = api_key
         self.client = openai.OpenAI(api_key=api_key)
         
     def load_file(self, file_path: str) -> Optional[pd.DataFrame]:
@@ -200,40 +200,6 @@ class UnifiedSocialMediaAndNewsAnalysisBot:
             'XOM': 'Exxon Mobil Corporation',
             'JPM': 'JPMorgan Chase & Co.',
             'V': 'Visa Inc.',
-            'LULU': 'Lululemon Athletica Inc.',
-            'TTM': 'Tata Motors Ltd.',
-            'NFLX': 'Netflix Inc.',
-            'PYPL': 'PayPal Holdings Inc.',
-            'ADBE': 'Adobe Inc.',
-            'CRM': 'Salesforce Inc.',
-            'ORCL': 'Oracle Corporation',
-            'SAP': 'SAP SE',
-            'INTU': 'Intuit Inc.',
-            'CSCO': 'Cisco Systems Inc.',
-            'PEP': 'PepsiCo Inc.',
-            'KO': 'Coca-Cola Co.',
-            'MCD': 'McDonald\'s Corp.',
-            'NKE': 'Nike Inc.',
-            'WMT': 'Walmart Inc.',
-            'DIS': 'Walt Disney Co.',
-            'VZ': 'Verizon Communications Inc.',
-            'T': 'AT&T Inc.',
-            'BA': 'Boeing Co.',
-            'CAT': 'Caterpillar Inc.',
-            'MMM': '3M Co.',
-            'GE': 'General Electric Co.',
-            'CVS': 'CVS Health Corp.',
-            'WBA': 'Walgreens Boots Alliance Inc.',
-            'PFE': 'Pfizer Inc.',
-            'MRK': 'Merck & Co. Inc.',
-            'ABT': 'Abbott Laboratories',
-            'TMO': 'Thermo Fisher Scientific Inc.',
-            'BMY': 'Bristol-Myers Squibb Co.',
-            'GSK': 'GlaxoSmithKline Plc',
-            'AZN': 'AstraZeneca Plc',
-            'NVS': 'Novartis AG',
-            'LLY': 'Eli Lilly and Company',
-            'AMGN': 'Amgen Inc.',
             'PG': 'Procter & Gamble Co.',
             'MA': 'Mastercard Inc.',
             'HD': 'Home Depot Inc.',
@@ -595,36 +561,49 @@ class UnifiedSocialMediaAndNewsAnalysisBot:
             logger.warning(f"Failed to extract date range: {str(e)}")
             return {'start_date': '', 'end_date': ''}
     
-    def calculate_daily_sentiment(self, df: pd.DataFrame, sentiment_column: str, date_column: str) -> pd.DataFrame:
-        """Calculate daily sentiment metrics for time series analysis"""
-        if sentiment_column not in df.columns or date_column not in df.columns:
-            return pd.DataFrame()
+    def get_real_stock_data(self, ticker: str, start_date: str, end_date: str) -> Dict[str, Any]:
+        """Get real stock price data using yfinance if available"""
+        if not YFINANCE_AVAILABLE:
+            return self.generate_mock_price_data()
         
         try:
-            # Create a clean dataframe with valid sentiment scores and dates
-            clean_df = df[[date_column, sentiment_column]].copy()
-            clean_df[sentiment_column] = pd.to_numeric(clean_df[sentiment_column], errors='coerce')
-            clean_df[date_column] = pd.to_datetime(clean_df[date_column], errors='coerce')
+            stock = yf.Ticker(ticker)
+            hist = stock.download(start=start_date, end=end_date, progress=False)
             
-            # Remove rows with invalid data
-            clean_df = clean_df.dropna()
+            if hist.empty:
+                logger.warning(f"No price data found for {ticker}")
+                return self.generate_mock_price_data()
             
-            if clean_df.empty:
-                return pd.DataFrame()
+            # Get current price (latest available)
+            current_price = hist['Close'].iloc[-1]
             
-            # Group by date and calculate metrics
-            daily_stats = clean_df.groupby(clean_df[date_column].dt.date)[sentiment_column].agg([
-                'mean', 'count', 'std'
-            ]).reset_index()
+            # Calculate average price for the period
+            avg_price = hist['Close'].mean()
             
-            daily_stats.columns = ['date', 'avg_sentiment', 'volume', 'volatility']
-            daily_stats['volatility'] = daily_stats['volatility'].fillna(0)
+            # Calculate volatility (std deviation of returns)
+            returns = hist['Close'].pct_change().dropna()
+            volatility = returns.std() * np.sqrt(252)  # Annualized volatility
             
-            return daily_stats
+            return {
+                'current_price': round(current_price, 2),
+                'avg_price_period': round(avg_price, 2),
+                'volatility': volatility,
+                'price_data_available': True
+            }
             
         except Exception as e:
-            logger.warning(f"Failed to calculate daily sentiment: {str(e)}")
-            return pd.DataFrame()
+            logger.warning(f"Failed to get real price data for {ticker}: {str(e)}")
+            return self.generate_mock_price_data()
+    
+    def generate_mock_price_data(self) -> Dict[str, Any]:
+        """Generate mock price data when real data is not available"""
+        mock_current_price = np.random.uniform(150, 200)
+        return {
+            'current_price': round(mock_current_price, 2),
+            'avg_price_period': round(mock_current_price * np.random.uniform(0.98, 1.02), 2),
+            'volatility': 0.25,  # 25% volatility assumption
+            'price_data_available': False
+        }
     
     def calculate_sentiment_metrics(self, df: pd.DataFrame, sentiment_column: str, source_column: str = None) -> Dict[str, Any]:
         """Calculate sentiment metrics for analysis"""
@@ -699,15 +678,15 @@ class UnifiedSocialMediaAndNewsAnalysisBot:
                 'news_vs_social': {'news': {'count': 0, 'avg_sentiment': 0}, 'social': {'count': 0, 'avg_sentiment': 0}}
             }
     
-    def extract_keywords_and_themes(self, df: pd.DataFrame, text_column: str, top_n: int = 10) -> List[Tuple[str, int]]:
-        """Extract top keywords and themes from the text data"""
+    def extract_keywords_and_themes(self, df: pd.DataFrame, text_column: str, company_info: Dict[str, str] = None, top_n: int = 10) -> List[Tuple[str, int]]:
+        """Extract top keywords and themes from the text data, excluding company names and tickers"""
         try:
             all_text = ' '.join(df[text_column].dropna().astype(str))
             
             # Extract words
             words = re.findall(r'\b[a-zA-Z]{3,}\b', all_text.lower())
             
-            # Enhanced stop words list
+            # Enhanced stop words list including company-related terms
             stop_words = {
                 'the', 'and', 'for', 'are', 'but', 'not', 'you', 'all', 'any', 'can', 'had', 
                 'her', 'was', 'one', 'our', 'out', 'day', 'get', 'has', 'him', 'his', 'how', 
@@ -724,6 +703,18 @@ class UnifiedSocialMediaAndNewsAnalysisBot:
                 'report', 'news', 'article', 'today', 'yesterday', 'week', 'month', 'quarter'
             }
             
+            # Add company-specific terms to stop words if available
+            if company_info:
+                if company_info.get('company_name'):
+                    # Split company name and add parts
+                    company_parts = re.findall(r'\b[a-zA-Z]{3,}\b', company_info['company_name'].lower())
+                    stop_words.update(company_parts)
+                    # Also add common company suffixes
+                    stop_words.update(['inc', 'corp', 'corporation', 'company', 'ltd', 'limited'])
+                
+                if company_info.get('ticker'):
+                    stop_words.add(company_info['ticker'].lower())
+            
             filtered_words = [word for word in words if word not in stop_words and len(word) > 3]
             word_counts = Counter(filtered_words)
             
@@ -732,1159 +723,1120 @@ class UnifiedSocialMediaAndNewsAnalysisBot:
         except Exception as e:
             logger.warning(f"Failed to extract keywords: {str(e)}")
             return []
-    
-    def get_real_stock_data(self, ticker: str, start_date: str, end_date: str) -> Dict[str, Any]:
-        """Get real stock price data using yfinance if available"""
-        if not YFINANCE_AVAILABLE:
-            return self.generate_mock_price_data()
+
+    def create_charts_for_pdf(self, sentiment_metrics: Dict[str, Any], top_sources: List[Tuple[str, int]], 
+                             keywords: List[Tuple[str, int]], output_dir: str, is_news_only: bool = False) -> Dict[str, str]:
+        """Create charts for PDF report"""
+        chart_files = {}
         
         try:
-            stock = yf.Ticker(ticker)
-            hist = stock.download(start=start_date, end=end_date, progress=False)
-            
-            if hist.empty:
-                logger.warning(f"No price data found for {ticker}")
-                return self.generate_mock_price_data()
-            
-            # Get current price (latest available)
-            current_price = hist['Close'].iloc[-1]
-            
-            # Calculate average price for the period
-            avg_price = hist['Close'].mean()
-            
-            # Calculate volatility (std deviation of returns)
-            returns = hist['Close'].pct_change().dropna()
-            volatility = returns.std() * np.sqrt(252)  # Annualized volatility
-            
-            return {
-                'current_price': round(current_price, 2),
-                'avg_price_period': round(avg_price, 2),
-                'volatility': volatility,
-                'price_data_available': True
-            }
-            
-        except Exception as e:
-            logger.warning(f"Failed to get real price data for {ticker}: {str(e)}")
-            return self.generate_mock_price_data()
-    
-    def generate_mock_price_data(self) -> Dict[str, Any]:
-        """Generate mock price data when real data is not available"""
-        mock_current_price = np.random.uniform(150, 200)
-        return {
-            'current_price': round(mock_current_price, 2),
-            'avg_price_period': round(mock_current_price * np.random.uniform(0.98, 1.02), 2),
-            'volatility': 0.25,  # 25% volatility assumption
-            'price_data_available': False
-        }
-    
-    def create_sentiment_charts(self, sentiment_metrics: Dict[str, Any], top_sources: List[Tuple[str, int]], 
-                               daily_sentiment: pd.DataFrame = None, output_dir: str = "output") -> List[str]:
-        """Create enhanced sentiment visualization charts and save as images"""
-        if not PLOTLY_AVAILABLE:
-            logger.warning("Plotly not available. Charts will not be generated.")
-            return []
-        
-        chart_files = []
-        
-        try:
+            # Ensure output directory exists
             os.makedirs(output_dir, exist_ok=True)
             
-            # Chart 1: Overall Sentiment - News vs Social + Equal-weight Overall
-            fig1 = go.Figure()
+            # Set style for professional charts
+            plt.style.use('seaborn-v0_8')
+            sns.set_palette("husl")
             
-            news_sentiment = sentiment_metrics.get('news_vs_social', {}).get('news', {}).get('avg_sentiment', 0)
-            social_sentiment = sentiment_metrics.get('news_vs_social', {}).get('social', {}).get('avg_sentiment', 0)
-            overall_sentiment = sentiment_metrics.get('average_sentiment', 0)
-            
-            categories = ['News', 'Social Media', 'Overall']
-            sentiment_scores = [news_sentiment, social_sentiment, overall_sentiment]
-            
-            colors = ['#2E8B57' if score > 0 else '#DC143C' for score in sentiment_scores]
-            
-            fig1.add_trace(go.Bar(
-                x=categories,
-                y=sentiment_scores,
-                marker_color=colors,
-                text=[f'{score:+.2f}' for score in sentiment_scores],
-                textposition='outside',
-                name='Sentiment Score'
-            ))
-            
-            fig1.update_layout(
-                title={
-                    'text': "Overall Sentiment - News vs Social + Equal-weight Overall",
-                    'x': 0.5,
-                    'font': {'size': 16, 'family': 'Arial Bold'}
-                },
-                yaxis_title="Sentiment Score",
-                xaxis_title="Source Type",
-                showlegend=False,
-                height=450,
-                font=dict(size=12),
-                plot_bgcolor='white',
-                paper_bgcolor='white',
-                margin=dict(l=60, r=60, t=80, b=60)
-            )
-            
-            # Add horizontal line at zero
-            fig1.add_hline(y=0, line_dash="dash", line_color="gray", opacity=0.5)
-            
-            chart1_path = os.path.join(output_dir, "sentiment_overview_chart.png")
-            fig1.write_image(chart1_path, width=800, height=450, scale=2)
-            chart_files.append(chart1_path)
-            
-            # Chart 2: Daily Volume Breakout by Source (if daily data available)
-            fig2 = go.Figure()
-            
-            if daily_sentiment is not None and not daily_sentiment.empty:
-                fig2.add_trace(go.Scatter(
-                    x=daily_sentiment['date'],
-                    y=daily_sentiment['volume'],
-                    mode='lines+markers',
-                    name='Daily Volume',
-                    line=dict(color='#1f77b4', width=2),
-                    marker=dict(size=6)
-                ))
-                
-                fig2.update_layout(
-                    title={
-                        'text': "Daily Volume - Breakout by Source",
-                        'x': 0.5,
-                        'font': {'size': 16, 'family': 'Arial Bold'}
-                    },
-                    yaxis_title="Number of Mentions",
-                    xaxis_title="Date",
-                    height=450,
-                    font=dict(size=12),
-                    plot_bgcolor='white',
-                    paper_bgcolor='white',
-                    margin=dict(l=60, r=60, t=80, b=60)
-                )
-            else:
-                # If no daily data, show distribution
-                distribution = sentiment_metrics.get('sentiment_distribution', {})
-                news_count = sentiment_metrics.get('news_vs_social', {}).get('news', {}).get('count', 0)
-                social_count = sentiment_metrics.get('news_vs_social', {}).get('social', {}).get('count', 0)
-                
-                fig2.add_trace(go.Bar(
-                    x=['News Sources', 'Social Sources'],
-                    y=[news_count, social_count],
-                    marker_color=['#1f77b4', '#ff7f0e'],
-                    text=[news_count, social_count],
-                    textposition='outside'
-                ))
-                
-                fig2.update_layout(
-                    title={
-                        'text': "Overall Daily Volume - Breakout by Source",
-                        'x': 0.5,
-                        'font': {'size': 16, 'family': 'Arial Bold'}
-                    },
-                    yaxis_title="Total Mentions",
-                    xaxis_title="Source Type",
-                    height=450,
-                    font=dict(size=12),
-                    plot_bgcolor='white',
-                    paper_bgcolor='white',
-                    margin=dict(l=60, r=60, t=80, b=60),
-                    showlegend=False
-                )
-            
-            chart2_path = os.path.join(output_dir, "daily_volume_chart.png")
-            fig2.write_image(chart2_path, width=800, height=450, scale=2)
-            chart_files.append(chart2_path)
-            
-            # Chart 3: Sentiment Mix - All Sources
-            fig3 = go.Figure()
+            # 1. Sentiment Distribution Chart
+            fig, ax = plt.subplots(figsize=(8, 6))
             
             distribution = sentiment_metrics.get('sentiment_distribution', {})
             labels = ['Positive', 'Neutral', 'Negative']
             values = [distribution.get('positive', 0), distribution.get('neutral', 0), distribution.get('negative', 0)]
-            colors_pie = ['#2E8B57', '#FFA500', '#DC143C']
+            colors = ['#2E8B57', '#FFA500', '#DC143C']
             
-            fig3.add_trace(go.Pie(
-                labels=labels,
-                values=values,
-                marker_colors=colors_pie,
-                textinfo='label+percent+value',
-                textfont=dict(size=14),
-                hole=0.3
-            ))
+            wedges, texts, autotexts = ax.pie(values, labels=labels, colors=colors, autopct='%1.1f%%', startangle=90)
+            ax.set_title('Sentiment Distribution', fontsize=16, fontweight='bold', pad=20)
             
-            fig3.update_layout(
-                title={
-                    'text': "Sentiment Mix - All Sources",
-                    'x': 0.5,
-                    'font': {'size': 16, 'family': 'Arial Bold'}
-                },
-                height=450,
-                font=dict(size=12),
-                plot_bgcolor='white',
-                paper_bgcolor='white',
-                margin=dict(l=60, r=60, t=80, b=60),
-                showlegend=True,
-                legend=dict(
-                    orientation="v",
-                    yanchor="middle",
-                    y=0.5,
-                    xanchor="left",
-                    x=1.05
-                )
-            )
+            # Make percentage text bold and white
+            for autotext in autotexts:
+                autotext.set_color('white')
+                autotext.set_fontweight('bold')
+                autotext.set_fontsize(10)
             
-            chart3_path = os.path.join(output_dir, "sentiment_mix_chart.png")
-            fig3.write_image(chart3_path, width=800, height=450, scale=2)
-            chart_files.append(chart3_path)
+            plt.tight_layout()
+            sentiment_chart_path = os.path.join(output_dir, 'sentiment_distribution.png')
+            plt.savefig(sentiment_chart_path, dpi=300, bbox_inches='tight')
+            plt.close()
+            chart_files['sentiment_distribution'] = sentiment_chart_path
             
-            logger.info(f"Created {len(chart_files)} enhanced chart images")
+            # 2. News vs Social Chart (only if social data exists)
+            news_social = sentiment_metrics.get('news_vs_social', {})
+            social_count = news_social.get('social', {}).get('count', 0)
+            
+            if not is_news_only and social_count > 0:
+                fig, ax = plt.subplots(figsize=(10, 6))
+                
+                categories = ['News', 'Social Media']
+                news_sentiment = news_social.get('news', {}).get('avg_sentiment', 0)
+                social_sentiment = news_social.get('social', {}).get('avg_sentiment', 0)
+                sentiment_scores = [news_sentiment, social_sentiment]
+                
+                colors = ['#2E8B57' if score > 0 else '#DC143C' for score in sentiment_scores]
+                bars = ax.bar(categories, sentiment_scores, color=colors, alpha=0.8, edgecolor='black', linewidth=1)
+                
+                # Add value labels on bars
+                for bar, score in zip(bars, sentiment_scores):
+                    height = bar.get_height()
+                    ax.text(bar.get_x() + bar.get_width()/2., height + (0.01 if height >= 0 else -0.03),
+                            f'{score:+.3f}', ha='center', va='bottom' if height >= 0 else 'top', 
+                            fontweight='bold', fontsize=11)
+                
+                ax.set_ylabel('Average Sentiment Score', fontsize=12, fontweight='bold')
+                ax.set_title('News vs Social Media Sentiment', fontsize=16, fontweight='bold', pad=20)
+                ax.grid(axis='y', alpha=0.3)
+                ax.axhline(y=0, color='black', linestyle='-', alpha=0.3)
+                
+                plt.tight_layout()
+                news_social_chart_path = os.path.join(output_dir, 'news_vs_social.png')
+                plt.savefig(news_social_chart_path, dpi=300, bbox_inches='tight')
+                plt.close()
+                chart_files['news_vs_social'] = news_social_chart_path
+            
+            # 3. Top Sources Chart
+            if top_sources:
+                fig, ax = plt.subplots(figsize=(12, 6))
+                
+                sources = [source[0] for source in top_sources[:8]]  # Limit to top 8
+                counts = [source[1] for source in top_sources[:8]]
+                
+                bars = ax.bar(sources, counts, color='#1f77b4', alpha=0.8, edgecolor='black', linewidth=1)
+                
+                # Add value labels on bars
+                for bar, count in zip(bars, counts):
+                    height = bar.get_height()
+                    ax.text(bar.get_x() + bar.get_width()/2., height + 0.5,
+                            str(count), ha='center', va='bottom', fontweight='bold', fontsize=10)
+                
+                ax.set_ylabel('Number of Articles', fontsize=12, fontweight='bold')
+                ax.set_title('Top News Sources', fontsize=16, fontweight='bold', pad=20)
+                ax.grid(axis='y', alpha=0.3)
+                
+                # Rotate x-axis labels for better readability
+                plt.xticks(rotation=45, ha='right')
+                plt.tight_layout()
+                
+                sources_chart_path = os.path.join(output_dir, 'top_sources.png')
+                plt.savefig(sources_chart_path, dpi=300, bbox_inches='tight')
+                plt.close()
+                chart_files['top_sources'] = sources_chart_path
+            
+            # 4. Keywords Chart
+            if keywords:
+                fig, ax = plt.subplots(figsize=(12, 6))
+                
+                words = [kw[0].title() for kw in keywords[:10]]
+                freqs = [kw[1] for kw in keywords[:10]]
+                
+                bars = ax.barh(words, freqs, color='#2e8b57', alpha=0.8, edgecolor='black', linewidth=1)
+                
+                # Add value labels on bars
+                for bar, freq in zip(bars, freqs):
+                    width = bar.get_width()
+                    ax.text(width + 0.5, bar.get_y() + bar.get_height()/2.,
+                            str(freq), ha='left', va='center', fontweight='bold', fontsize=10)
+                
+                ax.set_xlabel('Frequency', fontsize=12, fontweight='bold')
+                ax.set_title('Top Keywords & Themes', fontsize=16, fontweight='bold', pad=20)
+                ax.grid(axis='x', alpha=0.3)
+                
+                plt.tight_layout()
+                keywords_chart_path = os.path.join(output_dir, 'keywords.png')
+                plt.savefig(keywords_chart_path, dpi=300, bbox_inches='tight')
+                plt.close()
+                chart_files['keywords'] = keywords_chart_path
+            
             return chart_files
             
         except Exception as e:
             logger.warning(f"Failed to create charts: {str(e)}")
-            return []
-    
-    # PDF Formatting Improvements for backend.py
+            return {}
 
-def create_equity_research_pdf(self, df: pd.DataFrame, metadata: Dict[str, Any], 
-                              sentiment_metrics: Dict[str, Any], keywords: List[Tuple[str, int]],
-                              top_positive_news: List[Dict[str, Any]], top_negative_news: List[Dict[str, Any]],
-                              price_data: Dict[str, Any], output_dir: str, timestamp: str) -> str:
-    """Create a comprehensive equity research report as PDF with enhanced charts and improved formatting"""
-    
-    ticker = metadata.get('ticker', 'UNKNOWN')
-    
-    date_range = metadata.get('date_range', {})
-    start_date = date_range.get('start_date', 'N/A')
-    end_date = date_range.get('end_date', 'N/A')
-    
-    # Calculate daily sentiment for time series analysis
-    date_column = metadata.get('date_column')
-    sentiment_column = None
-    for col in df.columns:
-        if 'sentiment' in col.lower():
-            sentiment_column = col
-            break
-    
-    daily_sentiment = None
-    if date_column and sentiment_column:
-        daily_sentiment = self.calculate_daily_sentiment(df, sentiment_column, date_column)
-    
-    # Create enhanced charts first
-    chart_files = self.create_sentiment_charts(sentiment_metrics, metadata.get('top_sources', []), daily_sentiment, output_dir)
-    
-    # Format dates for display
-    def format_date_for_display(date_str: str) -> str:
+    def generate_individual_summary(self, text: str, company_info: Dict[str, str] = None) -> str:
+        """Generate individual summary for a news item"""
         try:
-            if date_str and date_str != 'N/A':
-                date_obj = datetime.strptime(date_str, '%Y-%m-%d')
-                day = date_obj.day
-                if 4 <= day <= 20 or 24 <= day <= 30:
-                    suffix = "th"
-                else:
-                    suffix = ["st", "nd", "rd"][day % 10 - 1]
-                
-                return date_obj.strftime(f'%d{suffix} %B %Y')
-            return 'N/A'
-        except:
-            return date_str or 'N/A'
-    
-    start_date_formatted = format_date_for_display(start_date)
-    end_date_formatted = format_date_for_display(end_date)
-    
-    # Create date range display
-    if start_date_formatted == end_date_formatted:
-        date_range_display = start_date_formatted
-        date_range_short = start_date_formatted.split()[1][:3] + " " + start_date_formatted.split()[2]
-    else:
-        date_range_display = f"{start_date_formatted} – {end_date_formatted}"
-        start_month = start_date_formatted.split()[1][:3]
-        start_day = start_date_formatted.split()[0]
-        end_day = end_date_formatted.split()[0]
-        end_year = end_date_formatted.split()[2]
-        date_range_short = f"{start_month} {start_day}–{end_day}, {end_year}"
-    
-    # Generate price recommendation
-    avg_sentiment = sentiment_metrics.get('average_sentiment', 0)
-    current_price = price_data['current_price']
-    avg_price = price_data['avg_price_period']
-    volatility = price_data.get('volatility', 0.25)
-    
-    # Calculate recommendation
-    sentiment_multiplier = 1 + (avg_sentiment * 0.05)
-    target_price = current_price * sentiment_multiplier
-    
-    price_momentum = (current_price - avg_price) / avg_price
-    
-    if avg_sentiment > 0.3 or (avg_sentiment > 0.1 and price_momentum > 0.02):
-        recommendation = "BUY"
-    elif avg_sentiment < -0.3 or (avg_sentiment < -0.1 and price_momentum < -0.02):
-        recommendation = "SELL"
-    else:
-        recommendation = "HOLD"
-    
-    upper_range = target_price * (1 + volatility * 0.5)
-    lower_range = target_price * (1 - volatility * 0.5)
-    
-    # Create PDF filename
-    filename_parts = ["social_news_equity_research"]
-    if company_name:
-        clean_name = "".join(c for c in company_name if c.isalnum() or c in (' ', '-', '_')).rstrip()
-        filename_parts.append(clean_name.replace(' ', '_'))
-    if ticker:
-        filename_parts.append(ticker)
-    filename_parts.append(timestamp)
-    
-    pdf_filename = f"{'_'.join(filename_parts)}.pdf"
-    pdf_path = os.path.join(output_dir, pdf_filename)
-    
-    # Create PDF document with proper margins
-    doc = SimpleDocTemplate(
-        pdf_path, 
-        pagesize=A4, 
-        topMargin=0.8*inch, 
-        bottomMargin=0.8*inch,
-        leftMargin=0.8*inch,
-        rightMargin=0.8*inch
-    )
-    styles = getSampleStyleSheet()
-    
-    # Improved custom styles with proper spacing
-    title_style = ParagraphStyle(
-        'CustomTitle',
-        parent=styles['Title'],
-        fontSize=18,
-        spaceAfter=24,
-        spaceBefore=0,
-        textColor=colors.darkblue,
-        alignment=1,  # Center alignment
-        leading=22
-    )
-    
-    heading_style = ParagraphStyle(
-        'CustomHeading',
-        parent=styles['Heading1'],
-        fontSize=13,
-        spaceAfter=12,
-        spaceBefore=18,
-        textColor=colors.darkblue,
-        borderWidth=1,
-        borderColor=colors.darkblue,
-        borderPadding=4,
-        leading=16
-    )
-    
-    subheading_style = ParagraphStyle(
-        'CustomSubHeading',
-        parent=styles['Heading2'],
-        fontSize=11,
-        spaceAfter=8,
-        spaceBefore=12,
-        textColor=colors.darkgreen,
-        leading=14
-    )
-    
-    body_style = ParagraphStyle(
-        'CustomBody',
-        parent=styles['Normal'],
-        fontSize=9,
-        spaceAfter=6,
-        spaceBefore=2,
-        leading=11,
-        leftIndent=0,
-        rightIndent=0
-    )
-    
-    # Build PDF content
-    story = []
-    
-    # Title page
-    story.append(Paragraph(f"Social Media & News Equity Research – {company_name.upper()} ({ticker})", title_style))
-    story.append(Paragraph("SSi Query Analysis", styles['Heading2']))
-    story.append(Spacer(1, 0.2*inch))
-    
-    # Query information with improved spacing
-    query_data = [
-        ['Ticker:', ticker],
-        ['Start Date:', f'{start_date_formatted.split()[0]} {start_date_formatted.split()[1]} {start_date_formatted.split()[2]}'],
-        ['End Date:', f'{end_date_formatted.split()[0]} {end_date_formatted.split()[1]} {end_date_formatted.split()[2]}'],
-        ['Data Sources:', 'News Articles & Social Media Posts'],
-        ['Rules:', 'None']
-    ]
-    
-    query_table = Table(query_data, colWidths=[1.8*inch, 3.2*inch])
-    query_table.setStyle(TableStyle([
-        ('ALIGN', (0, 0), (-1, -1), 'LEFT'),
-        ('FONTNAME', (0, 0), (-1, -1), 'Helvetica'),
-        ('FONTSIZE', (0, 0), (-1, -1), 9),
-        ('VALIGN', (0, 0), (-1, -1), 'TOP'),
-        ('BOTTOMPADDING', (0, 0), (-1, -1), 3),
-        ('TOPPADDING', (0, 0), (-1, -1), 3)
-    ]))
-    
-    story.append(query_table)
-    story.append(Spacer(1, 0.25*inch))
-    
-    # SSi-based analysis header
-    story.append(Paragraph(f"SSi-based analysis for {date_range_short}", styles['Heading3']))
-    story.append(Spacer(1, 0.15*inch))
-    
-    # Executive Summary with better spacing
-    story.append(Paragraph("Executive Summary", heading_style))
-    summary_text = f"""
-    Overall (equal-weight) average sentiment: {avg_sentiment:+.2f} across {sentiment_metrics['total_mentions']} mentions from news and social media sources.
-    News tone {'steadier' if sentiment_metrics['news_vs_social']['news']['avg_sentiment'] > sentiment_metrics['news_vs_social']['social']['avg_sentiment'] else 'more volatile'} vs. {'more volatile' if sentiment_metrics['news_vs_social']['news']['avg_sentiment'] > sentiment_metrics['news_vs_social']['social']['avg_sentiment'] else 'steadier'} social sentiment; notable volume patterns across platforms.
-    """
-    story.append(Paragraph(summary_text, body_style))
-    story.append(Spacer(1, 0.15*inch))
-    
-    # Pricing & Recommendation with proper spacing
-    story.append(Paragraph("Pricing & Recommendation (Tactical, 1-Month)", heading_style))
-    
-    pricing_data = [
-        [f'Average close ({date_range_short}):', f'${avg_price:.2f}'],
-        [f'Last close ({end_date_formatted.split()[0]} {end_date_formatted.split()[1]} {end_date_formatted.split()[2]}):', f'${current_price:.2f}'],
-        ['Recommendation:', recommendation],
-        ['1-month target (base case):', f'${target_price:.2f}'],
-        ['1σ range:', f'${lower_range:.2f}–${upper_range:.2f}']
-    ]
-    
-    pricing_table = Table(pricing_data, colWidths=[3.5*inch, 1.8*inch])
-    pricing_table.setStyle(TableStyle([
-        ('ALIGN', (0, 0), (-1, -1), 'LEFT'),
-        ('FONTNAME', (0, 0), (-1, -1), 'Helvetica'),
-        ('FONTSIZE', (0, 0), (-1, -1), 9),
-        ('VALIGN', (0, 0), (-1, -1), 'TOP'),
-        ('BOTTOMPADDING', (0, 0), (-1, -1), 4),
-        ('TOPPADDING', (0, 0), (-1, -1), 4)
-    ]))
-    
-    story.append(pricing_table)
-    story.append(Spacer(1, 0.2*inch))
-    
-    # SSi Charts Section Header
-    story.append(Paragraph("SSi Charts (Social Media & News Analysis)", heading_style))
-    story.append(Spacer(1, 0.1*inch))
-    
-    # Add chart labels with proper spacing
-    chart_labels = [
-        "1) Overall Sentiment – News vs Social + Equal-weight Overall",
-        "2) Daily Volume – Breakout by Source Type", 
-        "3) Sentiment Mix – All Sources Combined"
-    ]
-    
-    for i, label in enumerate(chart_labels):
-        story.append(Paragraph(label, body_style))
-        story.append(Spacer(1, 0.05*inch))
-        
-        # Add corresponding chart if available
-        if i < len(chart_files) and os.path.exists(chart_files[i]):
-            try:
-                img = Image(chart_files[i], width=5.8*inch, height=3.2*inch)
-                story.append(img)
-                story.append(Spacer(1, 0.15*inch))
-            except Exception as e:
-                logger.warning(f"Failed to add chart {chart_files[i]} to PDF: {str(e)}")
-                story.append(Paragraph(f"Chart {i+1}: [Chart generation failed]", body_style))
-                story.append(Spacer(1, 0.1*inch))
-        else:
-            story.append(Paragraph(f"Chart {i+1}: [Not available]", body_style))
-            story.append(Spacer(1, 0.1*inch))
-    
-    story.append(PageBreak())
-    
-    # News Themes with improved table formatting
-    story.append(Paragraph("News & Social Media Themes (Top 5, relevant)", heading_style))
-    
-    theme_data = [['Keyword', 'Frequency']]
-    if keywords:
-        for keyword, count in keywords[:5]:
-            theme_data.append([keyword.capitalize(), str(count)])
-    else:
-        theme_data.append(['No significant themes identified', '0'])
-    
-    theme_table = Table(theme_data, colWidths=[3.5*inch, 1.2*inch])
-    theme_table.setStyle(TableStyle([
-        ('ALIGN', (0, 0), (-1, -1), 'LEFT'),
-        ('FONTNAME', (0, 0), (0, 0), 'Helvetica-Bold'),
-        ('FONTNAME', (1, 0), (1, 0), 'Helvetica-Bold'),
-        ('FONTNAME', (0, 1), (-1, -1), 'Helvetica'),
-        ('FONTSIZE', (0, 0), (-1, -1), 9),
-        ('VALIGN', (0, 0), (-1, -1), 'TOP'),
-        ('BOTTOMPADDING', (0, 0), (-1, -1), 4),
-        ('TOPPADDING', (0, 0), (-1, -1), 4),
-        ('GRID', (0, 0), (-1, -1), 0.5, colors.grey)
-    ]))
-    
-    story.append(theme_table)
-    story.append(Spacer(1, 0.2*inch))
-    
-    # Top News Sections with improved formatting
-    if top_positive_news or top_negative_news:
-        story.append(Paragraph(f"Top News & Social Posts ({ticker}-only)", subheading_style))
-        story.append(Spacer(1, 0.1*inch))
-        
-        # Positive news
-        if top_positive_news:
-            story.append(Paragraph("Most Positive Content:", body_style))
-            news_data = [['Date', 'Headline/Text', 'Sentiment']]
-            for news in top_positive_news[:3]:  # Limit to 3 for space
-                headline = news['text'][:80] + "..." if len(news['text']) > 80 else news['text']
-                news_data.append([news['date'], headline, f"{news['sentiment_score']:.3f}"])
-            
-            news_table = Table(news_data, colWidths=[1*inch, 3.3*inch, 0.8*inch])
-            news_table.setStyle(TableStyle([
-                ('ALIGN', (0, 0), (-1, -1), 'LEFT'),
-                ('FONTNAME', (0, 0), (-1, 0), 'Helvetica-Bold'),
-                ('FONTNAME', (0, 1), (-1, -1), 'Helvetica'),
-                ('FONTSIZE', (0, 0), (-1, -1), 8),
-                ('VALIGN', (0, 0), (-1, -1), 'TOP'),
-                ('BOTTOMPADDING', (0, 0), (-1, -1), 3),
-                ('TOPPADDING', (0, 0), (-1, -1), 3),
-                ('GRID', (0, 0), (-1, -1), 0.5, colors.grey)
-            ]))
-            
-            story.append(news_table)
-            story.append(Spacer(1, 0.15*inch))
-        
-        # Negative news
-        if top_negative_news:
-            story.append(Paragraph("Most Negative Content:", body_style))
-            news_data = [['Date', 'Headline/Text', 'Sentiment']]
-            for news in top_negative_news[:3]:  # Limit to 3 for space
-                headline = news['text'][:80] + "..." if len(news['text']) > 80 else news['text']
-                news_data.append([news['date'], headline, f"{news['sentiment_score']:.3f}"])
-            
-            news_table = Table(news_data, colWidths=[1*inch, 3.3*inch, 0.8*inch])
-            news_table.setStyle(TableStyle([
-                ('ALIGN', (0, 0), (-1, -1), 'LEFT'),
-                ('FONTNAME', (0, 0), (-1, 0), 'Helvetica-Bold'),
-                ('FONTNAME', (0, 1), (-1, -1), 'Helvetica'),
-                ('FONTSIZE', (0, 0), (-1, -1), 8),
-                ('VALIGN', (0, 0), (-1, -1), 'TOP'),
-                ('BOTTOMPADDING', (0, 0), (-1, -1), 3),
-                ('TOPPADDING', (0, 0), (-1, -1), 3),
-                ('GRID', (0, 0), (-1, -1), 0.5, colors.grey)
-            ]))
-            
-            story.append(news_table)
-            story.append(Spacer(1, 0.15*inch))
-    
-    # Social Media specific analysis
-    social_posts = [post for post in (top_positive_news + top_negative_news) 
-                   if any(word in str(post.get('source', '')).lower() for word in ['reddit', 'social', 'twitter', 'facebook'])]
-    
-    if social_posts:
-        story.append(Paragraph(f"Top Social Media Posts ({ticker}-only)", subheading_style))
-        story.append(Spacer(1, 0.1*inch))
-        
-        # Show top social posts
-        social_data = [['Date', 'Platform/Source', 'Content', 'Sentiment']]
-        for post in social_posts[:3]:  # Limit to 3 for space
-            content = post['text'][:60] + "..." if len(post['text']) > 60 else post['text']
-            source = str(post.get('source', 'Unknown'))[:12]
-            social_data.append([post['date'], source, content, f"{post['sentiment_score']:.3f}"])
-        
-        social_table = Table(social_data, colWidths=[0.8*inch, 1*inch, 2.5*inch, 0.8*inch])
-        social_table.setStyle(TableStyle([
-            ('ALIGN', (0, 0), (-1, -1), 'LEFT'),
-            ('FONTNAME', (0, 0), (-1, 0), 'Helvetica-Bold'),
-            ('FONTNAME', (0, 1), (-1, -1), 'Helvetica'),
-            ('FONTSIZE', (0, 0), (-1, -1), 8),
-            ('VALIGN', (0, 0), (-1, -1), 'TOP'),
-            ('BOTTOMPADDING', (0, 0), (-1, -1), 3),
-            ('TOPPADDING', (0, 0), (-1, -1), 3),
-            ('GRID', (0, 0), (-1, -1), 0.5, colors.grey)
-        ]))
-        
-        story.append(social_table)
-        story.append(Spacer(1, 0.2*inch))
-    
-    # Risks & Catalysts
-    story.append(Paragraph("Risks & Catalysts", heading_style))
-    story.append(Paragraph("Catalysts: Earnings announcements, social media viral trends, influencer endorsements, community sentiment shifts.", body_style))
-    story.append(Paragraph("Risks: Negative social media campaigns, viral misinformation, community backlash, platform algorithm changes.", body_style))
-    story.append(Spacer(1, 0.2*inch))
-    
-    # Disclaimer
-    story.append(Paragraph("Disclaimer", heading_style))
-    disclaimer_text = f"""
-    This report is for informational purposes only based on social media sentiment (SSi) data and historical prices for {ticker}. 
-    Social media sentiment can be highly volatile and may not reflect fundamental company value. This analysis includes content from 
-    social platforms (Reddit, X/Twitter, etc.) and traditional news sources. It is not investment advice, solicitation, or a recommendation. 
-    Past performance and sentiment are not indicative of future results. Social media trends can change rapidly. 
-    Consult a qualified financial advisor before making investment decisions.
-    """
-    story.append(Paragraph(disclaimer_text, body_style))
-    
-    # Build PDF
-    try:
-        doc.build(story)
-        logger.info(f"Successfully created PDF report: {pdf_path}")
-        return pdf_path
-        
-    except Exception as e:
-        logger.error(f"Failed to create PDF: {str(e)}")
-        # Clean up chart files if PDF creation failed
-        for chart_file in chart_files:
-            try:
-                if os.path.exists(chart_file):
-                    os.remove(chart_file)
-            except:
-                pass
-        return ""
-    
-    def summarize_single_text(self, text: str, max_retries: int = 3) -> str:
-        """Summarize a single news item using GPT-4"""
-        if not text or pd.isna(text):
-            return "No content to summarize"
-        
-        # Clean the text
-        text = str(text).strip()
-        if len(text) < 50:  # Skip very short texts
-            return text
-        
-        prompt = f"""
-        Please provide a concise summary of the following news article in 2-3 sentences, focusing on the key facts and implications:
-        
-        {text}
-        
-        Summary:
-        """
-        
-        for attempt in range(max_retries):
-            try:
-                response = self.client.chat.completions.create(
-                    model="gpt-4",
-                    messages=[
-                        {"role": "system", "content": "You are a professional news summarizer. Provide clear, concise, and factual summaries."},
-                        {"role": "user", "content": prompt}
-                    ],
-                    max_tokens=150,
-                    temperature=0.3
-                )
-                
-                summary = response.choices[0].message.content.strip()
-                logger.info(f"Successfully summarized text (attempt {attempt + 1})")
-                return summary
-                
-            except Exception as e:
-                logger.warning(f"Attempt {attempt + 1} failed: {str(e)}")
-                if attempt < max_retries - 1:
-                    time.sleep(2 ** attempt)  # Exponential backoff
-                else:
-                    logger.error(f"Failed to summarize after {max_retries} attempts")
-                    return f"Error summarizing: {str(e)}"
-    
-    def create_overall_summary(self, summaries: List[str], metadata: Dict[str, Any]) -> str:
-        """Create an overall summary from individual summaries with enhanced metadata"""
-        if not summaries:
-            return "No summaries to process"
-        
-        # Filter out error messages and empty summaries
-        valid_summaries = [s for s in summaries if s and not s.startswith("Error") and s != "No content to summarize"]
-        
-        if not valid_summaries:
-            return "No valid summaries found"
-        
-        combined_text = " ".join(valid_summaries)
-        
-        # Build context from metadata
-        context_parts = []
-        if metadata.get('company_name'):
-            context_parts.append(f"Company: {metadata['company_name']}")
-        if metadata.get('ticker'):
-            context_parts.append(f"Ticker: {metadata['ticker']}")
-        if metadata.get('date_range', {}).get('start_date'):
-            date_range = metadata['date_range']
-            if date_range['start_date'] == date_range['end_date']:
-                context_parts.append(f"Date: {date_range['start_date']}")
+            # Create context-aware prompt
+            if company_info and company_info.get('company_name'):
+                company_context = f"This content is related to {company_info['company_name']}"
+                if company_info.get('ticker'):
+                    company_context += f" ({company_info['ticker']})"
+                company_context += ". "
             else:
-                context_parts.append(f"Date Range: {date_range['start_date']} to {date_range['end_date']}")
-        
-        context = " | ".join(context_parts) if context_parts else ""
-        
-        prompt = f"""
-        Based on the following individual news summaries{f' about {context}' if context else ''}, create a comprehensive overview in 2-3 paragraphs that captures the main themes, trends, and key developments:
-        
-        {combined_text}
-        
-        Please provide:
-        1. A brief overview of the main topics/themes
-        2. Key developments and their implications
-        3. Any notable trends or patterns
-        
-        Overall Summary:
-        """
-        
-        try:
+                company_context = ""
+            
+            prompt = f"""
+            {company_context}Please provide a concise summary of this news content in 2-3 sentences. 
+            Focus on the key facts, main points, and any significant implications. 
+            Make the summary informative and professional.
+            
+            Content: {text[:1000]}  # Limit to prevent token overflow
+            
+            Summary:"""
+            
             response = self.client.chat.completions.create(
                 model="gpt-4",
                 messages=[
-                    {"role": "system", "content": "You are a senior news analyst. Provide comprehensive yet concise analysis of multiple news items, identifying patterns and key themes."},
+                    {"role": "system", "content": "You are a professional news summarizer. Provide clear, concise, and factual summaries."},
                     {"role": "user", "content": prompt}
                 ],
-                max_tokens=500,
+                max_tokens=150,
                 temperature=0.3
             )
             
-            overall_summary = response.choices[0].message.content.strip()
-            logger.info("Successfully created overall summary")
-            return overall_summary
+            return response.choices[0].message.content.strip()
             
         except Exception as e:
-            logger.error(f"Failed to create overall summary: {str(e)}")
-            return f"Error creating overall summary: {str(e)}"
-    
-    def create_news_summary_pdf(self, df: pd.DataFrame, metadata: Dict[str, Any], 
-                               individual_summaries: List[str], overall_summary: str,
-                               output_dir: str, timestamp: str) -> str:
-        """Create a comprehensive news summary report as PDF"""
+            logger.warning(f"Failed to generate individual summary: {str(e)}")
+            return f"Summary unavailable: {str(text)[:100]}..."
+
+    def generate_overall_summary(self, df: pd.DataFrame, text_column: str, company_info: Dict[str, str], 
+                                top_sources: List[Tuple[str, int]], keywords: List[Tuple[str, int]],
+                                date_range: Dict[str, str]) -> str:
+        """Generate comprehensive overall summary"""
+        try:
+            # Sample representative texts
+            sample_texts = df[text_column].dropna().head(5).tolist()
+            combined_sample = '\n\n'.join([f"Article {i+1}: {text[:300]}..." for i, text in enumerate(sample_texts)])
+            
+            # Prepare context information
+            context_info = []
+            
+            if company_info.get('company_name'):
+                context_info.append(f"Company: {company_info['company_name']}")
+            if company_info.get('ticker'):
+                context_info.append(f"Ticker: {company_info['ticker']}")
+            if date_range.get('start_date'):
+                if date_range['start_date'] == date_range.get('end_date'):
+                    context_info.append(f"Date: {date_range['start_date']}")
+                else:
+                    context_info.append(f"Date Range: {date_range['start_date']} to {date_range.get('end_date', '')}")
+            if top_sources:
+                top_3_sources = [source[0] for source in top_sources[:3]]
+                context_info.append(f"Top Sources: {', '.join(top_3_sources)}")
+            if keywords:
+                top_keywords = [kw[0] for kw in keywords[:5]]
+                context_info.append(f"Key Themes: {', '.join(top_keywords)}")
+            
+            context_str = '\n'.join(context_info) if context_info else "General news analysis"
+            
+            prompt = f"""
+            Based on the following news data analysis, provide a comprehensive summary that covers:
+
+            1. Main themes and topics discussed
+            2. Key developments and trends
+            3. Overall sentiment or tone
+            4. Significant events or announcements
+            5. Potential implications or impact
+
+            Analysis Context:
+            {context_str}
+            Total articles processed: {len(df)}
+
+            Sample Articles:
+            {combined_sample}
+
+            Please provide a professional, informative summary that would be valuable for business intelligence purposes.
+            """
+
+            response = self.client.chat.completions.create(
+                model="gpt-4",
+                messages=[
+                    {"role": "system", "content": "You are a senior business analyst providing executive summaries of news analysis. Be thorough, professional, and insightful."},
+                    {"role": "user", "content": prompt}
+                ],
+                max_tokens=800,
+                temperature=0.4
+            )
+            
+            return response.choices[0].message.content.strip()
+            
+        except Exception as e:
+            logger.warning(f"Failed to generate overall summary: {str(e)}")
+            return f"Unable to generate comprehensive summary. Processed {len(df)} articles covering various topics and themes."
+
+    def generate_equity_research_report(self, df: pd.DataFrame, company_info: Dict[str, str], 
+                                       sentiment_metrics: Dict[str, Any], price_data: Dict[str, Any],
+                                       keywords: List[Tuple[str, int]], top_sources: List[Tuple[str, int]],
+                                       date_range: Dict[str, str]) -> str:
+        """Generate comprehensive equity research report"""
+        try:
+            # Calculate key metrics
+            avg_sentiment = sentiment_metrics.get('average_sentiment', 0)
+            total_mentions = sentiment_metrics.get('total_mentions', 0)
+            current_price = price_data.get('current_price', 0)
+            volatility = price_data.get('volatility', 0.25)
+            
+            # Generate recommendation
+            if avg_sentiment > 0.3:
+                recommendation = "BUY"
+                outlook = "Positive"
+            elif avg_sentiment < -0.3:
+                recommendation = "SELL"
+                outlook = "Negative"
+            else:
+                recommendation = "HOLD"
+                outlook = "Neutral"
+            
+            # Calculate target price (simplified model)
+            sentiment_multiplier = 1 + (avg_sentiment * 0.05)  # 5% impact per sentiment unit
+            target_price = current_price * sentiment_multiplier
+            
+            # Generate report
+            report = f"""
+EQUITY RESEARCH REPORT
+{'='*50}
+
+COMPANY OVERVIEW
+Company: {company_info.get('company_name', 'N/A')}
+Ticker: {company_info.get('ticker', 'N/A')}
+Report Date: {datetime.now().strftime('%Y-%m-%d')}
+Analysis Period: {date_range.get('start_date', 'N/A')} to {date_range.get('end_date', 'N/A')}
+
+PRICE ANALYSIS
+Current Price: ${current_price:.2f}
+Target Price (1-Month): ${target_price:.2f}
+Potential Return: {((target_price - current_price) / current_price * 100):+.1f}%
+Volatility: {volatility:.1%}
+
+RECOMMENDATION: {recommendation}
+Investment Outlook: {outlook}
+
+SENTIMENT ANALYSIS
+Overall Sentiment Score: {avg_sentiment:+.3f}
+Total News Mentions: {total_mentions}
+Positive Coverage: {sentiment_metrics.get('sentiment_distribution', {}).get('positive', 0)} articles
+Negative Coverage: {sentiment_metrics.get('sentiment_distribution', {}).get('negative', 0)} articles
+Neutral Coverage: {sentiment_metrics.get('sentiment_distribution', {}).get('neutral', 0)} articles
+
+NEWS vs SOCIAL MEDIA
+News Sentiment: {sentiment_metrics.get('news_vs_social', {}).get('news', {}).get('avg_sentiment', 0):+.3f}
+Social Media Sentiment: {sentiment_metrics.get('news_vs_social', {}).get('social', {}).get('avg_sentiment', 0):+.3f}
+
+TOP NEWS SOURCES
+{chr(10).join([f'{i+1}. {source[0]}: {source[1]} articles' for i, source in enumerate(top_sources[:5])])}
+
+KEY THEMES & CATALYSTS
+{chr(10).join([f'• {keyword[0].title()} (mentioned {keyword[1]} times)' for keyword in keywords[:8]])}
+
+RISK FACTORS
+• Market volatility may impact price targets
+• Sentiment analysis based on limited time period
+• External market factors not considered in price model
+• News sentiment may not reflect fundamental performance
+
+ANALYST NOTES
+This analysis is based on sentiment data from {total_mentions} news articles and social media mentions
+over the period from {date_range.get('start_date', 'N/A')} to {date_range.get('end_date', 'N/A')}.
+The price target is calculated using a sentiment-momentum model and should be considered
+a tactical 1-month target rather than a long-term valuation.
+
+{'Real market data used' if price_data.get('price_data_available') else 'Estimated price data used'} for price analysis.
+
+DISCLAIMER
+This report is for informational purposes only and should not be considered as investment advice.
+Past performance does not guarantee future results. Please consult with a qualified financial
+advisor before making investment decisions.
+
+Report generated by News And Social Media Analysis Bot
+Generation time: {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}
+"""
+            return report
+            
+        except Exception as e:
+            logger.error(f"Failed to generate equity research report: {str(e)}")
+            return f"Error generating report: {str(e)}"
+
+    def process_file(self, file_path: str, analysis_type: str = "auto", output_dir: str = "output") -> Dict[str, Any]:
+        """Main processing function that handles both summarization and equity research"""
+        try:
+            # Create output directory
+            os.makedirs(output_dir, exist_ok=True)
+            
+            # Load file
+            df = self.load_file(file_path)
+            if df is None:
+                return {"success": False, "error": "Failed to load file"}
+            
+            # Identify columns
+            text_column = self.identify_text_column(df)
+            if not text_column:
+                return {"success": False, "error": "Could not identify text column in the dataset"}
+            
+            source_column = self.identify_source_column(df)
+            date_column = self.identify_date_column(df)
+            sentiment_column = self.identify_sentiment_column(df)
+            
+            # Extract company information
+            company_info = self.extract_company_info(df, text_column)
+            
+            # Determine analysis type automatically if needed
+            if analysis_type == "auto":
+                # Use equity research if sentiment column exists, otherwise use summarization
+                analysis_type = "equity_research" if sentiment_column else "summarization"
+            
+            # Get metadata
+            top_sources = self.get_top_sources(df, source_column) if source_column else []
+            date_range = self.get_date_range(df, date_column) if date_column else {}
+            keywords = self.extract_keywords_and_themes(df, text_column, company_info)
+            
+            # Initialize results
+            results = {
+                "success": True,
+                "analysis_type": analysis_type,
+                "processed_items": len(df),
+                "company_info": company_info,
+                "top_sources": top_sources,
+                "date_range": date_range,
+                "keywords": keywords,
+                "text_column_used": text_column,
+                "source_column_used": source_column,
+                "has_sentiment_data": sentiment_column is not None
+            }
+            
+            if analysis_type == "equity_research":
+                return self._process_equity_research(df, text_column, sentiment_column, source_column, 
+                                                   company_info, top_sources, date_range, keywords, 
+                                                   output_dir, results)
+            else:
+                return self._process_summarization(df, text_column, source_column, company_info, 
+                                                 top_sources, date_range, keywords, output_dir, results)
+            
+        except Exception as e:
+            logger.error(f"Processing failed: {str(e)}")
+            return {"success": False, "error": str(e)}
+
+    def _process_equity_research(self, df: pd.DataFrame, text_column: str, sentiment_column: str,
+                               source_column: str, company_info: Dict[str, str], 
+                               top_sources: List[Tuple[str, int]], date_range: Dict[str, str],
+                               keywords: List[Tuple[str, int]], output_dir: str, 
+                               results: Dict[str, Any]) -> Dict[str, Any]:
+        """Process equity research analysis"""
         
-        # Create PDF filename
-        filename_parts = ["news_summary"]
-        if metadata['company_name']:
-            clean_name = "".join(c for c in metadata['company_name'] if c.isalnum() or c in (' ', '-', '_')).rstrip()
+        # Calculate sentiment metrics
+        sentiment_metrics = self.calculate_sentiment_metrics(df, sentiment_column, source_column)
+        
+        # Get price data
+        ticker = company_info.get('ticker', '')
+        if ticker and date_range.get('start_date'):
+            price_data = self.get_real_stock_data(ticker, date_range['start_date'], 
+                                                date_range.get('end_date', date_range['start_date']))
+        else:
+            price_data = self.generate_mock_price_data()
+        
+        price_data_source = 'Real Market Data' if price_data.get('price_data_available') else 'Estimated Data'
+        
+        # Generate equity research report
+        equity_report = self.generate_equity_research_report(
+            df, company_info, sentiment_metrics, price_data, keywords, top_sources, date_range
+        )
+        
+        # Get top positive and negative news
+        top_positive_news = []
+        top_negative_news = []
+        
+        if sentiment_column:
+            df_with_sentiment = df[df[sentiment_column].notna()].copy()
+            df_with_sentiment[sentiment_column] = pd.to_numeric(df_with_sentiment[sentiment_column], errors='coerce')
+            df_with_sentiment = df_with_sentiment.dropna(subset=[sentiment_column])
+            
+            if len(df_with_sentiment) > 0:
+                # Top positive news
+                positive_df = df_with_sentiment[df_with_sentiment[sentiment_column] > 0].nlargest(5, sentiment_column)
+                for _, row in positive_df.iterrows():
+                    top_positive_news.append({
+                        'text': str(row[text_column])[:100],
+                        'sentiment_score': row[sentiment_column],
+                        'date': row.get(self.identify_date_column(df), 'N/A') if self.identify_date_column(df) else 'N/A',
+                        'url': row.get(source_column, 'N/A') if source_column else 'N/A'
+                    })
+                
+                # Top negative news
+                negative_df = df_with_sentiment[df_with_sentiment[sentiment_column] < 0].nsmallest(5, sentiment_column)
+                for _, row in negative_df.iterrows():
+                    top_negative_news.append({
+                        'text': str(row[text_column])[:100],
+                        'sentiment_score': row[sentiment_column],
+                        'date': row.get(self.identify_date_column(df), 'N/A') if self.identify_date_column(df) else 'N/A',
+                        'url': row.get(source_column, 'N/A') if source_column else 'N/A'
+                    })
+        
+        # Create PDF report
+        pdf_path = self.create_pdf_report(
+            {
+                'company_name': company_info.get('company_name', ''),
+                'ticker': company_info.get('ticker', ''),
+                'date_range': date_range,
+                'top_sources': top_sources,
+                'processed_items': len(df)
+            },
+            sentiment_metrics, keywords, top_positive_news, top_negative_news, 
+            price_data, output_dir, 'equity_research'
+        )
+        
+        # Save equity report to file
+        timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+        company_name = company_info.get('company_name', 'Company').replace(' ', '_')
+        ticker = company_info.get('ticker', '')
+        
+        equity_filename = f"equity_research_{company_name}_{ticker}_{timestamp}.txt" if ticker else f"equity_research_{company_name}_{timestamp}.txt"
+        equity_report_path = os.path.join(output_dir, equity_filename)
+        
+        with open(equity_report_path, 'w', encoding='utf-8') as f:
+            f.write(equity_report)
+        
+        # Update results
+        results.update({
+            "sentiment_metrics": sentiment_metrics,
+            "price_data": price_data,
+            "price_data_source": price_data_source,
+            "equity_report": equity_report,
+            "equity_report_file": equity_report_path,
+            "pdf_report_file": pdf_path,
+            "top_positive_news": top_positive_news,
+            "top_negative_news": top_negative_news
+        })
+        
+        return results
+
+    def _process_summarization(self, df: pd.DataFrame, text_column: str, source_column: str,
+                              company_info: Dict[str, str], top_sources: List[Tuple[str, int]],
+                              date_range: Dict[str, str], keywords: List[Tuple[str, int]],
+                              output_dir: str, results: Dict[str, Any]) -> Dict[str, Any]:
+        """Process news summarization analysis"""
+        
+        # Generate individual summaries
+        individual_summaries = []
+        summary_texts = []
+        
+        logger.info("Generating individual summaries...")
+        for idx, row in df.iterrows():
+            text = str(row[text_column])
+            if len(text.strip()) > 50:  # Only summarize substantial content
+                summary = self.generate_individual_summary(text, company_info)
+                individual_summaries.append(summary)
+                summary_texts.append(summary)
+            else:
+                summary_texts.append("Content too short for meaningful summary")
+                individual_summaries.append("Content too short for meaningful summary")
+        
+        # Generate overall summary
+        overall_summary = self.generate_overall_summary(
+            df, text_column, company_info, top_sources, keywords, date_range
+        )
+        
+        # Create document title
+        if company_info.get('company_name'):
+            document_title = f"News Summary Report - {company_info['company_name']}"
+        else:
+            document_title = "News Summary Report"
+        
+        # Save enhanced CSV with summaries
+        df_output = df.copy()
+        df_output['AI_Summary'] = summary_texts
+        
+        timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+        output_filename = f"news_summary_detailed_{timestamp}.csv"
+        output_path = os.path.join(output_dir, output_filename)
+        df_output.to_csv(output_path, index=False, encoding='utf-8')
+        
+        # Save overall summary to file
+        summary_filename = f"news_summary_overall_{timestamp}.txt"
+        summary_path = os.path.join(output_dir, summary_filename)
+        
+        with open(summary_path, 'w', encoding='utf-8') as f:
+            f.write(f"{document_title}\n")
+            f.write("="*50 + "\n\n")
+            f.write(f"Generated: {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}\n")
+            f.write(f"Items Processed: {len(df)}\n")
+            
+            if company_info.get('company_name'):
+                f.write(f"Company: {company_info['company_name']}\n")
+            if company_info.get('ticker'):
+                f.write(f"Ticker: {company_info['ticker']}\n")
+            if date_range.get('start_date'):
+                f.write(f"Date Range: {date_range['start_date']} to {date_range.get('end_date', '')}\n")
+            
+            f.write("\nTOP NEWS SOURCES:\n")
+            for i, (source, count) in enumerate(top_sources[:5], 1):
+                f.write(f"{i}. {source}: {count} articles\n")
+            
+            f.write("\nKEY THEMES:\n")
+            for keyword, freq in keywords[:10]:
+                f.write(f"• {keyword.title()} ({freq} mentions)\n")
+            
+            f.write(f"\n\nOVERALL SUMMARY:\n{overall_summary}\n")
+        
+        # Create PDF report
+        pdf_path = self.create_pdf_report
+        (
+            {
+                'company_name': company_info.get('company_name', ''),
+                'ticker': company_info.get('ticker', ''),
+                'date_range': date_range,
+                'top_sources': top_sources,
+                'processed_items': len(df)
+            },
+            # This is the completion of the _process_summarization method and any other missing parts
+        )
+        # Create PDF report (continuing from where it was cut off)
+        pdf_path = self.create_pdf_report(
+            {
+                'company_name': company_info.get('company_name', ''),
+                'ticker': company_info.get('ticker', ''),
+                'date_range': date_range,
+                'top_sources': top_sources,
+                'processed_items': len(df)
+            },
+            {}, keywords, [], [], {}, output_dir, 'summarization', overall_summary
+        )
+        
+        # Update results
+        results.update({
+            "individual_summaries": individual_summaries,
+            "overall_summary": overall_summary,
+            "detailed_output_file": output_path,
+            "summary_file": summary_path,
+            "pdf_report_file": pdf_path,
+            "document_title": document_title
+        })
+        
+        return results
+
+    def create_charts_for_pdf(self, sentiment_metrics: Dict[str, Any], top_sources: List[Tuple[str, int]], 
+                             keywords: List[Tuple[str, int]], output_dir: str, is_news_only: bool = False) -> Dict[str, str]:
+        """Create charts for PDF report"""
+        chart_files = {}
+        
+        try:
+            # Ensure output directory exists
+            os.makedirs(output_dir, exist_ok=True)
+            
+            # Set style for professional charts
+            plt.style.use('default')  # Changed from seaborn-v0_8 for better compatibility
+            
+            # 1. Sentiment Distribution Chart (only if sentiment data exists)
+            if sentiment_metrics.get('sentiment_distribution'):
+                fig, ax = plt.subplots(figsize=(8, 6))
+                
+                distribution = sentiment_metrics.get('sentiment_distribution', {})
+                labels = ['Positive', 'Neutral', 'Negative']
+                values = [distribution.get('positive', 0), distribution.get('neutral', 0), distribution.get('negative', 0)]
+                colors = ['#2E8B57', '#FFA500', '#DC143C']
+                
+                # Only create pie chart if there's data
+                if sum(values) > 0:
+                    wedges, texts, autotexts = ax.pie(values, labels=labels, colors=colors, autopct='%1.1f%%', startangle=90)
+                    ax.set_title('Sentiment Distribution', fontsize=16, fontweight='bold', pad=20)
+                    
+                    # Make percentage text bold and white
+                    for autotext in autotexts:
+                        autotext.set_color('white')
+                        autotext.set_fontweight('bold')
+                        autotext.set_fontsize(10)
+                    
+                    plt.tight_layout()
+                    sentiment_chart_path = os.path.join(output_dir, 'sentiment_distribution.png')
+                    plt.savefig(sentiment_chart_path, dpi=300, bbox_inches='tight')
+                    plt.close()
+                    chart_files['sentiment_distribution'] = sentiment_chart_path
+            
+            # 2. News vs Social Chart (only if social data exists and not news-only)
+            news_social = sentiment_metrics.get('news_vs_social', {})
+            social_count = news_social.get('social', {}).get('count', 0)
+            
+            if not is_news_only and social_count > 0:
+                fig, ax = plt.subplots(figsize=(10, 6))
+                
+                categories = ['News', 'Social Media']
+                news_sentiment = news_social.get('news', {}).get('avg_sentiment', 0)
+                social_sentiment = news_social.get('social', {}).get('avg_sentiment', 0)
+                sentiment_scores = [news_sentiment, social_sentiment]
+                
+                colors = ['#2E8B57' if score > 0 else '#DC143C' for score in sentiment_scores]
+                bars = ax.bar(categories, sentiment_scores, color=colors, alpha=0.8, edgecolor='black', linewidth=1)
+                
+                # Add value labels on bars
+                for bar, score in zip(bars, sentiment_scores):
+                    height = bar.get_height()
+                    ax.text(bar.get_x() + bar.get_width()/2., height + (0.01 if height >= 0 else -0.03),
+                            f'{score:+.3f}', ha='center', va='bottom' if height >= 0 else 'top', 
+                            fontweight='bold', fontsize=11)
+                
+                ax.set_ylabel('Average Sentiment Score', fontsize=12, fontweight='bold')
+                ax.set_title('News vs Social Media Sentiment', fontsize=16, fontweight='bold', pad=20)
+                ax.grid(axis='y', alpha=0.3)
+                ax.axhline(y=0, color='black', linestyle='-', alpha=0.3)
+                
+                plt.tight_layout()
+                news_social_chart_path = os.path.join(output_dir, 'news_vs_social.png')
+                plt.savefig(news_social_chart_path, dpi=300, bbox_inches='tight')
+                plt.close()
+                chart_files['news_vs_social'] = news_social_chart_path
+            
+            # 3. Top Sources Chart
+            if top_sources:
+                fig, ax = plt.subplots(figsize=(12, 6))
+                
+                sources = [source[0] for source in top_sources[:8]]  # Limit to top 8
+                counts = [source[1] for source in top_sources[:8]]
+                
+                bars = ax.bar(sources, counts, color='#1f77b4', alpha=0.8, edgecolor='black', linewidth=1)
+                
+                # Add value labels on bars
+                for bar, count in zip(bars, counts):
+                    height = bar.get_height()
+                    ax.text(bar.get_x() + bar.get_width()/2., height + 0.5,
+                            str(count), ha='center', va='bottom', fontweight='bold', fontsize=10)
+                
+                ax.set_ylabel('Number of Articles', fontsize=12, fontweight='bold')
+                ax.set_title('Top News Sources', fontsize=16, fontweight='bold', pad=20)
+                ax.grid(axis='y', alpha=0.3)
+                
+                # Rotate x-axis labels for better readability
+                plt.xticks(rotation=45, ha='right')
+                plt.tight_layout()
+                
+                sources_chart_path = os.path.join(output_dir, 'top_sources.png')
+                plt.savefig(sources_chart_path, dpi=300, bbox_inches='tight')
+                plt.close()
+                chart_files['top_sources'] = sources_chart_path
+            
+            # 4. Keywords Chart
+            if keywords:
+                fig, ax = plt.subplots(figsize=(12, 6))
+                
+                words = [kw[0].title() for kw in keywords[:10]]
+                freqs = [kw[1] for kw in keywords[:10]]
+                
+                bars = ax.barh(words, freqs, color='#2e8b57', alpha=0.8, edgecolor='black', linewidth=1)
+                
+                # Add value labels on bars
+                for bar, freq in zip(bars, freqs):
+                    width = bar.get_width()
+                    ax.text(width + 0.5, bar.get_y() + bar.get_height()/2.,
+                            str(freq), ha='left', va='center', fontweight='bold', fontsize=10)
+                
+                ax.set_xlabel('Frequency', fontsize=12, fontweight='bold')
+                ax.set_title('Top Keywords & Themes', fontsize=16, fontweight='bold', pad=20)
+                ax.grid(axis='x', alpha=0.3)
+                
+                plt.tight_layout()
+                keywords_chart_path = os.path.join(output_dir, 'keywords.png')
+                plt.savefig(keywords_chart_path, dpi=300, bbox_inches='tight')
+                plt.close()
+                chart_files['keywords'] = keywords_chart_path
+            
+            return chart_files
+            
+        except Exception as e:
+            logger.warning(f"Failed to create charts: {str(e)}")
+            return {}
+
+    def create_pdf_report(self, metadata: Dict[str, Any], sentiment_metrics: Dict[str, Any], 
+                          keywords: List[Tuple[str, int]], top_positive_news: List[Dict[str, Any]], 
+                          top_negative_news: List[Dict[str, Any]], price_data: Dict[str, Any],
+                          output_dir: str, analysis_type: str, overall_summary: str = None) -> str:
+        """Create a comprehensive PDF report with charts and analysis"""
+        
+        # Check if this is news-only data
+        news_social = sentiment_metrics.get('news_vs_social', {})
+        social_count = news_social.get('social', {}).get('count', 0)
+        is_news_only = social_count == 0
+        
+        # Create charts with news-only flag
+        chart_files = self.create_charts_for_pdf(sentiment_metrics, metadata.get('top_sources', []), keywords, output_dir, is_news_only)
+        
+        # Setup PDF
+        timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+        company_name = metadata.get('company_name', 'Analysis')
+        ticker = metadata.get('ticker', '')
+        
+        # Create filename
+        filename_parts = [analysis_type.replace('_', '_')]
+        if company_name and company_name != 'Analysis':
+            clean_name = "".join(c for c in company_name if c.isalnum() or c in (' ', '-', '_')).rstrip()
             filename_parts.append(clean_name.replace(' ', '_'))
-        if metadata['ticker']:
-            filename_parts.append(metadata['ticker'])
+        if ticker:
+            filename_parts.append(ticker)
         filename_parts.append(timestamp)
         
         pdf_filename = f"{'_'.join(filename_parts)}.pdf"
         pdf_path = os.path.join(output_dir, pdf_filename)
         
         # Create PDF document
-        doc = SimpleDocTemplate(pdf_path, pagesize=A4, topMargin=0.5*inch, bottomMargin=0.5*inch)
+        doc = SimpleDocTemplate(pdf_path, pagesize=A4)
+        elements = []
+        
+        # Get styles
         styles = getSampleStyleSheet()
         
         # Custom styles
         title_style = ParagraphStyle(
             'CustomTitle',
             parent=styles['Title'],
-            fontSize=20,
+            fontSize=24,
             spaceAfter=30,
-            textColor=colors.darkblue,
-            alignment=1  # Center alignment
+            alignment=1,  # Center
+            textColor=colors.HexColor('#1f77b4')
         )
         
         heading_style = ParagraphStyle(
             'CustomHeading',
-            parent=styles['Heading1'],
-            fontSize=14,
+            parent=styles['Heading2'],
+            fontSize=16,
             spaceAfter=12,
-            textColor=colors.darkblue,
-            borderWidth=1,
-            borderColor=colors.darkblue,
-            borderPadding=5
+            textColor=colors.HexColor('#2e8b57')
         )
         
-        body_style = ParagraphStyle(
-            'CustomBody',
-            parent=styles['Normal'],
-            fontSize=10,
-            spaceAfter=6
-        )
+        # Add title
+        if analysis_type == 'equity_research':
+            title_text = f"Equity Research Report<br/>{company_name}"
+            if ticker:
+                title_text += f" ({ticker})"
+        else:
+            title_text = f"News Analysis Report<br/>{company_name if company_name != 'Analysis' else 'News Summary'}"
         
-        summary_style = ParagraphStyle(
-            'SummaryStyle',
-            parent=styles['Normal'],
-            fontSize=10,
-            spaceAfter=6,
-            leftIndent=20,
-            backgroundColor=colors.lightgrey,
-            borderWidth=1,
-            borderColor=colors.grey,
-            borderPadding=10
-        )
+        elements.append(Paragraph(title_text, title_style))
+        elements.append(Spacer(1, 20))
         
-        # Build PDF content
-        story = []
-        
-        # Title
-        document_title = f"News Analysis Report - {metadata.get('company_name', 'Analysis')}"
-        if metadata.get('ticker'):
-            document_title += f" ({metadata['ticker']})"
-        
-        story.append(Paragraph(document_title, title_style))
-        story.append(Spacer(1, 0.3*inch))
-        
-        # Summary details table
-        details_data = [
-            ['Analysis Details', ''],
-            ['Generated on', datetime.now().strftime('%B %d, %Y at %I:%M %p')],
-            ['Company', metadata.get('company_name', 'Not identified')],
-            ['Ticker Symbol', metadata.get('ticker', 'Not identified')],
-            ['Total News Items', str(metadata.get('processed_items', 0))]
-        ]
-        
-        # Add date range if available
+        # Add generation info
         date_range = metadata.get('date_range', {})
+        gen_info = f"Generated on: {datetime.now().strftime('%B %d, %Y at %I:%M %p')}<br/>"
         if date_range.get('start_date'):
             if date_range['start_date'] == date_range.get('end_date', ''):
-                details_data.append(['Date', date_range['start_date']])
+                gen_info += f"Analysis Date: {date_range['start_date']}<br/>"
             else:
-                details_data.append(['Date Range', f"{date_range['start_date']} to {date_range.get('end_date', '')}"])
+                gen_info += f"Analysis Period: {date_range['start_date']} to {date_range.get('end_date', '')}<br/>"
+        gen_info += f"Total Items Processed: {metadata.get('processed_items', 0)}"
         
-        # Add top sources if available
-        top_sources = metadata.get('top_sources', [])
-        if top_sources:
-            details_data.append(['', ''])  # Spacer row
-            details_data.append(['Top News Sources', ''])
-            for i, (source, count) in enumerate(top_sources[:5], 1):
-                details_data.append([f'{i}. {source}', f'{count} articles'])
+        elements.append(Paragraph(gen_info, styles['Normal']))
+        elements.append(Spacer(1, 30))
         
-        details_table = Table(details_data, colWidths=[3*inch, 2.5*inch])
-        details_table.setStyle(TableStyle([
-            ('BACKGROUND', (0, 0), (-1, 0), colors.darkblue),
-            ('TEXTCOLOR', (0, 0), (-1, 0), colors.whitesmoke),
-            ('ALIGN', (0, 0), (-1, -1), 'LEFT'),
-            ('FONTNAME', (0, 0), (-1, 0), 'Helvetica-Bold'),
-            ('FONTNAME', (0, 1), (-1, -1), 'Helvetica'),
-            ('FONTSIZE', (0, 0), (-1, -1), 10),
-            ('GRID', (0, 0), (-1, -1), 1, colors.black),
-            ('BACKGROUND', (0, 1), (-1, -1), colors.beige),
-            ('VALIGN', (0, 0), (-1, -1), 'TOP')
-        ]))
+        # Executive Summary
+        elements.append(Paragraph("1. Executive Summary", heading_style))
         
-        story.append(details_table)
-        story.append(PageBreak())
+        if analysis_type == 'equity_research':
+            exec_summary = f"""
+            <b>Company:</b> {company_name}<br/>
+            <b>Ticker:</b> {ticker}<br/>
+            <b>Overall Sentiment:</b> {sentiment_metrics.get('average_sentiment', 0):+.3f}<br/>
+            <b>Total Mentions:</b> {sentiment_metrics.get('total_mentions', 0)}<br/>
+            <b>Current Price:</b> ${price_data.get('current_price', 0):.2f}<br/>
+            <b>Target Period:</b> 1-Month Tactical Recommendation<br/>
+            <b>Price Data Source:</b> {price_data.get('price_data_available', False) and 'Real Market Data' or 'Estimated Data'}<br/>
+            """
+        else:
+            exec_summary = f"""
+            <b>Analysis Type:</b> News Summarization<br/>
+            <b>Items Processed:</b> {metadata.get('processed_items', 0)}<br/>
+            """
+            if company_name != 'Analysis':
+                exec_summary += f"<b>Company Focus:</b> {company_name}<br/>"
+            if ticker:
+                exec_summary += f"<b>Ticker:</b> {ticker}<br/>"
         
-        # Overall Summary
-        story.append(Paragraph("Overall Summary", heading_style))
-        story.append(Paragraph(overall_summary, summary_style))
-        story.append(Spacer(1, 0.3*inch))
+        elements.append(Paragraph(exec_summary, styles['Normal']))
+        elements.append(Spacer(1, 20))
         
-        # Individual Summaries (sample of first 10)
-        story.append(Paragraph("Individual Article Summaries (Sample)", heading_style))
+        # Add charts
+        elements.append(Paragraph("2. Visual Analysis", heading_style))
         
-        # Show first 10 summaries
-        valid_summaries = [s for s in individual_summaries if s and not s.startswith("Error") and s != "No content to summarize"]
-        sample_summaries = valid_summaries[:10] if len(valid_summaries) > 10 else valid_summaries
+        # Sentiment Distribution Chart
+        if 'sentiment_distribution' in chart_files:
+            try:
+                img = Image(chart_files['sentiment_distribution'])
+                img.drawHeight = 4*inch
+                img.drawWidth = 6*inch
+                elements.append(img)
+                elements.append(Spacer(1, 10))
+            except Exception as e:
+                logger.warning(f"Failed to add sentiment distribution chart: {str(e)}")
         
-        for i, summary in enumerate(sample_summaries, 1):
-            story.append(Paragraph(f"<b>Article {i}:</b>", body_style))
-            story.append(Paragraph(summary, summary_style))
-            story.append(Spacer(1, 0.1*inch))
+        # News vs Social Chart (only if social data exists)
+        if 'news_vs_social' in chart_files:
+            try:
+                img = Image(chart_files['news_vs_social'])
+                img.drawHeight = 4*inch
+                img.drawWidth = 6*inch
+                elements.append(img)
+                elements.append(Spacer(1, 10))
+            except Exception as e:
+                logger.warning(f"Failed to add news vs social chart: {str(e)}")
+        
+        # Top Sources Chart
+        if 'top_sources' in chart_files:
+            try:
+                img = Image(chart_files['top_sources'])
+                img.drawHeight = 4*inch
+                img.drawWidth = 7*inch
+                elements.append(img)
+                elements.append(Spacer(1, 10))
+            except Exception as e:
+                logger.warning(f"Failed to add top sources chart: {str(e)}")
+        
+        # Keywords Chart
+        if 'keywords' in chart_files:
+            try:
+                img = Image(chart_files['keywords'])
+                img.drawHeight = 4*inch
+                img.drawWidth = 7*inch
+                elements.append(img)
+                elements.append(Spacer(1, 20))
+            except Exception as e:
+                logger.warning(f"Failed to add keywords chart: {str(e)}")
+        
+        # Add page break before detailed analysis
+        elements.append(PageBreak())
+        
+        if analysis_type == 'equity_research':
+            # Price Analysis Table
+            elements.append(Paragraph("3. Price Analysis & Recommendation", heading_style))
             
-            # Add page break every 5 summaries
-            if i % 5 == 0 and i < len(sample_summaries):
-                story.append(PageBreak())
+            # Calculate recommendation
+            avg_sentiment = sentiment_metrics.get('average_sentiment', 0)
+            current_price = price_data['current_price']
+            avg_price = price_data.get('avg_price_period', current_price)
+            volatility = price_data.get('volatility', 0.25)
+            
+            sentiment_multiplier = 1 + (avg_sentiment * 0.05)
+            target_price = current_price * sentiment_multiplier
+            
+            price_momentum = (current_price - avg_price) / avg_price if avg_price != 0 else 0
+            
+            if avg_sentiment > 0.3 or (avg_sentiment > 0.1 and price_momentum > 0.02):
+                recommendation = "BUY"
+            elif avg_sentiment < -0.3 or (avg_sentiment < -0.1 and price_momentum < -0.02):
+                recommendation = "SELL"
+            else:
+                recommendation = "HOLD"
+            
+            upper_range = target_price * (1 + volatility * 0.5)
+            lower_range = target_price * (1 - volatility * 0.5)
+            
+            price_table_data = [
+                ['Metric', 'Value'],
+                ['Current Price', f'${current_price:.2f}'],
+                ['Average Price (Period)', f'${avg_price:.2f}'],
+                ['Target Price (1-Month)', f'${target_price:.2f}'],
+                ['Price Range (1σ)', f'${lower_range:.2f} - ${upper_range:.2f}'],
+                ['Recommendation', recommendation],
+                ['Volatility', f'{volatility:.1%}']
+            ]
+            
+            price_table = Table(price_table_data)
+            price_table.setStyle(TableStyle([
+                ('BACKGROUND', (0, 0), (-1, 0), colors.HexColor('#1f77b4')),
+                ('TEXTCOLOR', (0, 0), (-1, 0), colors.whitesmoke),
+                ('ALIGN', (0, 0), (-1, -1), 'CENTER'),
+                ('FONTNAME', (0, 0), (-1, 0), 'Helvetica-Bold'),
+                ('FONTSIZE', (0, 0), (-1, 0), 12),
+                ('BOTTOMPADDING', (0, 0), (-1, 0), 12),
+                ('BACKGROUND', (0, 1), (-1, -1), colors.beige),
+                ('GRID', (0, 0), (-1, -1), 1, colors.black),
+                ('FONTSIZE', (0, 1), (-1, -1), 10),
+                ('ROWBACKGROUNDS', (0, 1), (-1, -1), [colors.white, colors.lightgrey])
+            ]))
+            
+            elements.append(price_table)
+            elements.append(Spacer(1, 20))
         
-        if len(valid_summaries) > 10:
-            story.append(Paragraph(f"<i>Note: Showing first 10 of {len(valid_summaries)} article summaries. Complete data available in CSV file.</i>", body_style))
+        # Keywords Table (numbered section)
+        section_num = "4" if analysis_type == 'equity_research' else "3"
+        if keywords:
+            elements.append(Paragraph(f"{section_num}. Top Keywords & Themes", heading_style))
+            
+            keywords_table_data = [['Rank', 'Keyword', 'Frequency']]
+            for i, (keyword, freq) in enumerate(keywords[:10], 1):
+                keywords_table_data.append([str(i), keyword.title(), str(freq)])
+            
+            keywords_table = Table(keywords_table_data)
+            keywords_table.setStyle(TableStyle([
+                ('BACKGROUND', (0, 0), (-1, 0), colors.HexColor('#2e8b57')),
+                ('TEXTCOLOR', (0, 0), (-1, 0), colors.whitesmoke),
+                ('ALIGN', (0, 0), (-1, -1), 'LEFT'),
+                ('FONTNAME', (0, 0), (-1, 0), 'Helvetica-Bold'),
+                ('FONTSIZE', (0, 0), (-1, 0), 12),
+                ('BOTTOMPADDING', (0, 0), (-1, 0), 12),
+                ('BACKGROUND', (0, 1), (-1, -1), colors.beige),
+                ('GRID', (0, 0), (-1, -1), 1, colors.black),
+                ('FONTSIZE', (0, 1), (-1, -1), 10),
+                ('ROWBACKGROUNDS', (0, 1), (-1, -1), [colors.white, colors.lightgrey])
+            ]))
+            
+            elements.append(keywords_table)
+            elements.append(Spacer(1, 20))
         
-        story.append(Spacer(1, 0.3*inch))
+        # Top Sources Table
+        section_num = "5" if analysis_type == 'equity_research' else "4"
+        if metadata.get('top_sources'):
+            elements.append(Paragraph(f"{section_num}. Top News Sources", heading_style))
+            
+            sources_table_data = [['Rank', 'Source', 'Article Count']]
+            for i, (source, count) in enumerate(metadata['top_sources'], 1):
+                sources_table_data.append([str(i), source, str(count)])
+            
+            sources_table = Table(sources_table_data)
+            sources_table.setStyle(TableStyle([
+                ('BACKGROUND', (0, 0), (-1, 0), colors.HexColor('#1f77b4')),
+                ('TEXTCOLOR', (0, 0), (-1, 0), colors.whitesmoke),
+                ('ALIGN', (0, 0), (-1, -1), 'LEFT'),
+                ('FONTNAME', (0, 0), (-1, 0), 'Helvetica-Bold'),
+                ('FONTSIZE', (0, 0), (-1, 0), 12),
+                ('BOTTOMPADDING', (0, 0), (-1, 0), 12),
+                ('BACKGROUND', (0, 1), (-1, -1), colors.beige),
+                ('GRID', (0, 0), (-1, -1), 1, colors.black),
+                ('FONTSIZE', (0, 1), (-1, -1), 10),
+                ('ROWBACKGROUNDS', (0, 1), (-1, -1), [colors.white, colors.lightgrey])
+            ]))
+            
+            elements.append(sources_table)
+            elements.append(Spacer(1, 20))
         
-        # Disclaimer
-        story.append(Paragraph("Disclaimer", heading_style))
+        # Add overall summary if available
+        if overall_summary:
+            section_num = "6" if analysis_type == 'equity_research' else "5"
+            elements.append(Paragraph(f"{section_num}. Overall Analysis Summary", heading_style))
+            # Clean the summary text for PDF
+            clean_summary = overall_summary.replace('\n', '<br/>')
+            elements.append(Paragraph(clean_summary, styles['Normal']))
+            elements.append(Spacer(1, 20))
+        
+        # Top News Items with URLs (only for equity research)
+        if analysis_type == 'equity_research':
+            # Top Positive News
+            section_num = "7" if overall_summary else "6"
+            if top_positive_news:
+                elements.append(Paragraph(f"{section_num}. Top Positive News", heading_style))
+                
+                pos_news_data = [['Rank', 'Date', 'Headline', 'Sentiment', 'URL']]
+                for i, news in enumerate(top_positive_news[:5], 1):
+                    headline = news['text'][:50] + "..." if len(news['text']) > 50 else news['text']
+                    url = news.get('url', 'N/A')[:30] + "..." if news.get('url') and len(news.get('url', '')) > 30 else news.get('url', 'N/A')
+                    pos_news_data.append([
+                        str(i),
+                        news['date'], 
+                        headline, 
+                        f"{news['sentiment_score']:+.3f}",
+                        url
+                    ])
+                
+                pos_news_table = Table(pos_news_data, colWidths=[0.5*inch, 1.3*inch, 2.7*inch, 0.8*inch, 2.0*inch])
+                pos_news_table.setStyle(TableStyle([
+                    ('BACKGROUND', (0, 0), (-1, 0), colors.HexColor('#2e8b57')),
+                    ('TEXTCOLOR', (0, 0), (-1, 0), colors.whitesmoke),
+                    ('ALIGN', (0, 0), (-1, -1), 'LEFT'),
+                    ('FONTNAME', (0, 0), (-1, 0), 'Helvetica-Bold'),
+                    ('FONTSIZE', (0, 0), (-1, 0), 9),
+                    ('BOTTOMPADDING', (0, 0), (-1, 0), 12),
+                    ('BACKGROUND', (0, 1), (-1, -1), colors.beige),
+                    ('GRID', (0, 0), (-1, -1), 1, colors.black),
+                    ('FONTSIZE', (0, 1), (-1, -1), 7),
+                    ('VALIGN', (0, 0), (-1, -1), 'TOP'),
+                    ('ROWBACKGROUNDS', (0, 1), (-1, -1), [colors.white, colors.lightgrey])
+                ]))
+                
+                elements.append(pos_news_table)
+                elements.append(Spacer(1, 15))
+            
+            # Top Negative News
+            section_num = "8" if overall_summary else "7"
+            if top_negative_news:
+                elements.append(Paragraph(f"{section_num}. Top Negative News", heading_style))
+                
+                neg_news_data = [['Rank', 'Date', 'Headline', 'Sentiment', 'URL']]
+                for i, news in enumerate(top_negative_news[:5], 1):
+                    headline = news['text'][:50] + "..." if len(news['text']) > 50 else news['text']
+                    url = news.get('url', 'N/A')[:30] + "..." if news.get('url') and len(news.get('url', '')) > 30 else news.get('url', 'N/A')
+                    neg_news_data.append([
+                        str(i),
+                        news['date'], 
+                        headline, 
+                        f"{news['sentiment_score']:+.3f}",
+                        url
+                    ])
+                
+                neg_news_table = Table(neg_news_data, colWidths=[0.5*inch, 1.4*inch, 2.7*inch, 0.8*inch, 2.0*inch])
+                neg_news_table.setStyle(TableStyle([
+                    ('BACKGROUND', (0, 0), (-1, 0), colors.HexColor('#DC143C')),
+                    ('TEXTCOLOR', (0, 0), (-1, 0), colors.whitesmoke),
+                    ('ALIGN', (0, 0), (-1, -1), 'LEFT'),
+                    ('FONTNAME', (0, 0), (-1, 0), 'Helvetica-Bold'),
+                    ('FONTSIZE', (0, 0), (-1, 0), 9),
+                    ('BOTTOMPADDING', (0, 0), (-1, 0), 12),
+                    ('BACKGROUND', (0, 1), (-1, -1), colors.beige),
+                    ('GRID', (0, 0), (-1, -1), 1, colors.black),
+                    ('FONTSIZE', (0, 1), (-1, -1), 7),
+                    ('VALIGN', (0, 0), (-1, -1), 'TOP'),
+                    ('ROWBACKGROUNDS', (0, 1), (-1, -1), [colors.white, colors.lightgrey])
+                ]))
+                
+                elements.append(neg_news_table)
+                elements.append(Spacer(1, 15))
+        
+        # Add disclaimer
+        elements.append(Spacer(1, 30))
+        final_section = "9" if analysis_type == 'equity_research' and overall_summary else "8" if analysis_type == 'equity_research' else "6"
+        elements.append(Paragraph(f"{final_section}. Disclaimer", heading_style))
         disclaimer_text = """
-        This report was generated automatically using AI-powered analysis. The summaries and analysis are based on 
-        the provided data and should be used for informational purposes only. Please verify important information 
-        from original sources before making any decisions based on this analysis.
+        This report is for informational purposes only and is not intended as investment advice. 
+        The analysis is based on news sentiment and historical data, which may not be indicative of future performance. 
+        Price targets are tactical 1-month recommendations based on sentiment momentum and should not be considered as long-term investment guidance.
+        Always consult with a qualified financial advisor before making investment decisions.
         """
-        story.append(Paragraph(disclaimer_text, body_style))
+        elements.append(Paragraph(disclaimer_text, styles['Normal']))
         
         # Build PDF
         try:
-            doc.build(story)
-            logger.info(f"Successfully created PDF summary report: {pdf_path}")
+            doc.build(elements)
+            logger.info(f"PDF report created successfully: {pdf_path}")
+            
+            # Clean up chart files
+            for chart_file in chart_files.values():
+                try:
+                    if os.path.exists(chart_file):
+                        os.remove(chart_file)
+                except:
+                    pass
+            
             return pdf_path
             
         except Exception as e:
             logger.error(f"Failed to create PDF: {str(e)}")
             return ""
+
+
+# Main execution helper function
+def main():
+    """Example usage of the NewsAndSocialMediaAnalysisBot"""
+    # Example API key (replace with actual key)
+    api_key = "your_openai_api_key_here"
     
-    def get_top_news_by_sentiment(self, df: pd.DataFrame, text_column: str, date_column: str, 
-                                 sentiment_column: str, top_n: int = 5, positive: bool = True) -> List[Dict[str, Any]]:
-        """Get top news items by sentiment"""
-        try:
-            if sentiment_column not in df.columns:
-                return []
-            
-            valid_df = df[df[sentiment_column].notna()].copy()
-            valid_df[sentiment_column] = pd.to_numeric(valid_df[sentiment_column], errors='coerce')
-            valid_df = valid_df[valid_df[sentiment_column].notna()]
-            
-            if len(valid_df) == 0:
-                return []
-            
-            # Sort by sentiment
-            if positive:
-                sorted_df = valid_df.sort_values(sentiment_column, ascending=False).head(top_n)
-            else:
-                sorted_df = valid_df.sort_values(sentiment_column, ascending=True).head(top_n)
-            
-            results = []
-            for _, row in sorted_df.iterrows():
-                date_str = ""
-                if date_column and date_column in df.columns and not pd.isna(row[date_column]):
-                    try:
-                        date_obj = pd.to_datetime(row[date_column])
-                        date_str = date_obj.strftime('%Y-%m-%d')
-                    except:
-                        date_str = str(row[date_column])[:10]
-                
-                # Format text
-                text = str(row[text_column])
-                if len(text) > 200:
-                    text = text[:200] + "... [+" + str(len(text) - 200) + " chars]"
-                
-                results.append({
-                    'date': date_str,
-                    'text': text,
-                    'sentiment_score': round(float(row[sentiment_column]), 6)
-                })
-            
-            return results
-            
-        except Exception as e:
-            logger.warning(f"Failed to get top news by sentiment: {str(e)}")
-            return []
+    # Initialize the bot
+    bot = NewsAndSocialMediaAnalysisBot(api_key)
     
-    def create_document_title(self, metadata: Dict[str, Any]) -> str:
-        """Create a formatted document title"""
-        title_parts = ["News Analysis Report"]
-        
-        if metadata.get('company_name'):
-            title_parts.append(f"- {metadata['company_name']}")
-        
-        if metadata.get('ticker'):
-            title_parts.append(f"({metadata['ticker']})")
-        
-        date_range = metadata.get('date_range', {})
-        if date_range.get('start_date'):
-            if date_range['start_date'] == date_range.get('end_date', ''):
-                title_parts.append(f"- {date_range['start_date']}")
-            else:
-                title_parts.append(f"- {date_range['start_date']} to {date_range.get('end_date', '')}")
-        
-        if metadata.get('processed_items'):
-            title_parts.append(f"- {metadata['processed_items']} News Items")
-        
-        return " ".join(title_parts)
+    # Process a file
+    file_path = "path_to_your_data_file.csv"  # Replace with actual file path
     
-    def process_file(self, file_path: str, analysis_type: str = "auto", output_dir: str = "output") -> Dict[str, Any]:
-        """
-        Main method to process file and generate analysis
-        analysis_type: "summarization", "equity_research", or "auto" (detect based on data)
-        """
-        logger.info(f"Starting processing of file: {file_path}")
-        
-        # Load the file
-        df = self.load_file(file_path)
-        if df is None:
-            return {"error": "Failed to load file"}
-        
-        # Identify columns
-        text_column = self.identify_text_column(df)
-        if text_column is None:
-            return {"error": "Could not identify text column"}
-        
-        source_column = self.identify_source_column(df)
-        date_column = self.identify_date_column(df)
-        sentiment_column = self.identify_sentiment_column(df)
-        
-        logger.info(f"Using column '{text_column}' as text source")
-        if source_column:
-            logger.info(f"Using column '{source_column}' as source")
-        if date_column:
-            logger.info(f"Using column '{date_column}' as date")
-        if sentiment_column:
-            logger.info(f"Using column '{sentiment_column}' as sentiment")
-        
-        # Extract metadata
-        company_info = self.extract_company_info(df, text_column)
-        top_sources = self.get_top_sources(df, source_column) if source_column else []
-        date_range = self.get_date_range(df, date_column) if date_column else {}
-        
-        # Auto-detect analysis type if not specified
-        if analysis_type == "auto":
-            if sentiment_column and company_info.get('ticker'):
-                analysis_type = "equity_research"
-            else:
-                analysis_type = "summarization"
-        
-        logger.info(f"Analysis type: {analysis_type}")
-        
-        # Create output directory
-        os.makedirs(output_dir, exist_ok=True)
-        
-        # Prepare metadata
-        metadata = {
-            'company_name': company_info['company_name'],
-            'ticker': company_info['ticker'],
-            'date_range': date_range,
-            'top_sources': top_sources,
-            'date_column': date_column,
-            'processed_items': len(df)
-        }
-        
-        timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-        
-        if analysis_type == "equity_research":
-            return self._process_equity_research(df, metadata, text_column, source_column, 
-                                               date_column, sentiment_column, output_dir, timestamp)
-        else:
-            return self._process_summarization(df, metadata, text_column, source_column, 
-                                             date_column, output_dir, timestamp)
+    # Run analysis (auto-detects whether to do equity research or summarization)
+    results = bot.process_file(file_path, analysis_type="auto", output_dir="output")
     
-    def _process_equity_research(self, df: pd.DataFrame, metadata: Dict[str, Any], 
-                                text_column: str, source_column: str, date_column: str, 
-                                sentiment_column: str, output_dir: str, timestamp: str) -> Dict[str, Any]:
-        """Process file for equity research analysis"""
-        logger.info("Generating equity research report...")
+    if results["success"]:
+        print(f"Analysis completed successfully!")
+        print(f"Analysis type: {results['analysis_type']}")
+        print(f"Processed {results['processed_items']} items")
         
-        # Calculate sentiment metrics
-        sentiment_metrics = self.calculate_sentiment_metrics(df, sentiment_column, source_column)
+        if results.get("pdf_report_file"):
+            print(f"PDF report created: {results['pdf_report_file']}")
         
-        # Extract keywords and themes
-        keywords = self.extract_keywords_and_themes(df, text_column)
+        if results.get("equity_report_file"):
+            print(f"Equity research report: {results['equity_report_file']}")
         
-        # Get top news by sentiment
-        top_positive_news = self.get_top_news_by_sentiment(df, text_column, date_column, sentiment_column, positive=True)
-        top_negative_news = self.get_top_news_by_sentiment(df, text_column, date_column, sentiment_column, positive=False)
-        
-        # Get stock price data
-        if metadata['ticker'] and metadata['date_range'].get('start_date'):
-            price_data = self.get_real_stock_data(
-                metadata['ticker'], 
-                metadata['date_range']['start_date'], 
-                metadata['date_range'].get('end_date', metadata['date_range']['start_date'])
-            )
-        else:
-            price_data = self.generate_mock_price_data()
-        
-        # Create equity research PDF report
-        pdf_report_path = self.create_equity_research_pdf(
-            df, metadata, sentiment_metrics, keywords, 
-            top_positive_news, top_negative_news, price_data, output_dir, timestamp
-        )
-        
-        return {
-            "success": True,
-            "analysis_type": "equity_research",
-            "processed_items": len(df),
-            "text_column_used": text_column,
-            "source_column_used": source_column,
-            "date_column_used": date_column,
-            "sentiment_column_used": sentiment_column,
-            "company_info": metadata,
-            "top_sources": metadata['top_sources'],
-            "date_range": metadata['date_range'],
-            "equity_report_file": pdf_report_path,
-            "has_sentiment_data": sentiment_column is not None,
-            "price_data_source": "Real" if price_data.get('price_data_available') else "Mock",
-            "sentiment_metrics": sentiment_metrics,
-            "keywords": keywords
-        }
-    
-    def _process_summarization(self, df: pd.DataFrame, metadata: Dict[str, Any], 
-                              text_column: str, source_column: str, date_column: str, 
-                              output_dir: str, timestamp: str) -> Dict[str, Any]:
-        """Process file for news summarization"""
-        logger.info("Generating news summaries...")
-        
-        # Summarize individual texts
-        summaries = []
-        original_texts = df[text_column].tolist()
-        
-        logger.info(f"Processing {len(original_texts)} news items...")
-        
-        for i, text in enumerate(original_texts):
-            logger.info(f"Processing item {i+1}/{len(original_texts)}")
-            summary = self.summarize_single_text(text)
-            summaries.append(summary)
-            time.sleep(0.5)  # Rate limiting
-        
-        # Create overall summary
-        overall_summary = self.create_overall_summary(summaries, metadata)
-        
-        # Create document title
-        document_title = self.create_document_title(metadata)
-        
-        # Create results dataframe
-        results_df = df.copy()
-        results_df['individual_summary'] = summaries
-        
-        # Save individual summaries to CSV
-        filename_parts = ["news_summaries"]
-        if metadata['company_name']:
-            clean_name = "".join(c for c in metadata['company_name'] if c.isalnum() or c in (' ', '-', '_')).rstrip()
-            filename_parts.append(clean_name.replace(' ', '_'))
-        if metadata['ticker']:
-            filename_parts.append(metadata['ticker'])
-        filename_parts.append(timestamp)
-        
-        output_filename = f"{'_'.join(filename_parts)}.csv"
-        output_path = os.path.join(output_dir, output_filename)
-        results_df.to_csv(output_path, index=False)
-        
-        # Create PDF summary document
-        pdf_summary_path = self.create_news_summary_pdf(df, metadata, summaries, overall_summary, output_dir, timestamp)
-        
-        return {
-            "success": True,
-            "analysis_type": "summarization",
-            "processed_items": len(summaries),
-            "text_column_used": text_column,
-            "source_column_used": source_column,
-            "date_column_used": date_column,
-            "company_info": metadata,
-            "top_sources": metadata['top_sources'],
-            "date_range": metadata['date_range'],
-            "document_title": document_title,
-            "output_file": output_path,
-            "overall_summary": overall_summary,
-            "overall_summary_file": pdf_summary_path,
-            "individual_summaries": summaries
-        }
-
-
-def get_available_columns(file_path: str) -> List[str]:
-    """Helper function to get available columns from a file"""
-    try:
-        file_extension = Path(file_path).suffix.lower()
-        
-        if file_extension == '.csv':
-            df = pd.read_csv(file_path, nrows=1)
-        elif file_extension == '.xlsx':
-            df = pd.read_excel(file_path, nrows=1)
-        elif file_extension == '.json':
-            df = pd.read_json(file_path)
-        else:
-            return []
+        if results.get("summary_file"):
+            print(f"Summary report: {results['summary_file']}")
             
-        return df.columns.tolist()
-    except Exception:
-        return []
+    else:
+        print(f"Analysis failed: {results['error']}")
 
 
-# Example usage functions
-def generate_news_summary(file_path: str, openai_api_key: str, output_dir: str = "output"):
-    """Generate news summaries from a file"""
-    bot =UnifiedSocialMediaAndNewsAnalysisBot(openai_api_key)
-    return bot.process_file(file_path, "summarization", output_dir)
-
-
-def generate_equity_research_report(file_path: str, openai_api_key: str, output_dir: str = "output"):
-    """Generate equity research report from a file"""
-    bot = UnifiedSocialMediaAndNewsAnalysisBot(openai_api_key)
-    return bot.process_file(file_path, "equity_research", output_dir)
-
-
-def auto_analyze_file(file_path: str, openai_api_key: str, output_dir: str = "output"):
-    """Automatically determine analysis type and process file"""
-    bot = UnifiedSocialMediaAndNewsAnalysisBot(openai_api_key)
-    return bot.process_file(file_path, "auto", output_dir)
-
-
-# Legacy compatibility
-class NewsSummarizerBot(UnifiedSocialMediaAndNewsAnalysisBot):
-    """Legacy compatibility class for news summarization"""
-    def process_news_file(self, file_path: str, output_dir: str = "output"):
-        return self.process_file(file_path, "summarization", output_dir)
-
-
-class EquityResearchBot(UnifiedSocialMediaAndNewsAnalysisBot):
-    """Legacy compatibility class for equity research"""  
-    def process_news_file(self, file_path: str, output_dir: str = "output"):
-        return self.process_file(file_path, "equity_research", output_dir)
+if __name__ == "__main__":
+    main()
